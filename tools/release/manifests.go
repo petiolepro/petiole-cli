@@ -133,7 +133,7 @@ ManifestVersion: 1.28.0
 PackageVersion: %s
 PackageLocale: en-US
 Publisher: %s
-PublisherUrl: https://petiole.pro
+PublisherUrl: https://github.com/petiolepro
 PackageName: petiole
 PackageUrl: %s
 License: MIT

@@ -97,7 +97,9 @@ func TestWingetsManifestsAreYAMLOfTheWindowsArchives(t *testing.T) {
 		first["InstallerSha256"] != strings.ToUpper(find(archives, "windows", "amd64").SHA256) || !strings.HasPrefix(fmt.Sprint(installer["ReleaseDate"]), "2026-12-01") {
 		t.Fatalf("installer = %v", installer)
 	}
-	if locale := types["defaultLocale"]; locale["ShortDescription"] != description || locale["Publisher"] != "Petiole LTD" || locale["License"] != "MIT" {
+	if locale := types["defaultLocale"]; locale["ShortDescription"] != description || locale["Publisher"] != "Petiole LTD" || locale["License"] != "MIT" ||
+		// winget's validator is refused by petiole.pro; GitHub answers it.
+		locale["PublisherUrl"] != "https://github.com/petiolepro" {
 		t.Fatalf("locale = %v", locale)
 	}
 	if types["version"]["DefaultLocale"] != "en-US" {
