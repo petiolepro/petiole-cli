@@ -43,7 +43,9 @@ what it would send; Enter sends it, and the run is followed live.
 Usage:
   petiole login      keep an API key on this computer
   petiole measure    measure the photos of this folder, or of the one given
-  petiole status     say whose key is kept, and what it may use
+  petiole status     say whose key is kept, what it may use, and where
+                     this folder's runs stand
+  petiole open       open this folder's results
   petiole logout     remove the key from this computer
   petiole version    print the version
   petiole help       print this
@@ -92,6 +94,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return measure(ctx, args[1:], env)
 	case "status":
 		return status(ctx, args[1:], env)
+	case "open":
+		return open(args[1:], env)
 	case "version", "--version", "-v":
 		fmt.Fprintln(env.Stdout, "petiole "+env.Version)
 		return ExitOK

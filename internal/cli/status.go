@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -33,6 +32,9 @@ type statusFolder struct {
 	Path    string        `json:"path"`
 	Photos  statusPhotos  `json:"photos"`
 	Batches []statusBatch `json:"batches"`
+	// Alone are the photos sent each as an analysis of its own, not in a
+	// batch: by an earlier version, or to an API without batches.
+	Alone *statusPhotos `json:"alone,omitempty"`
 }
 
 type statusPhotos struct {
@@ -107,7 +109,7 @@ func status(ctx context.Context, args []string, env Env) int {
 		return ExitFailed
 	}
 	if where == nil && given {
-		fmt.Fprintf(env.Stderr, "petiole status: nothing was measured in %s: it has no %s.\n", dir, filepath.Join(folder.Out, folder.RecordName))
+		fmt.Fprintf(env.Stderr, "petiole status: nothing was measured in %s, nor in a folder above it: none has %s.\n", dir, filepath.Join(folder.Out, folder.RecordName))
 		return ExitFailed
 	}
 
@@ -141,6 +143,35 @@ func status(ctx context.Context, args []string, env Env) int {
 	return ExitOK
 }
 
+// count counts a photo sent by where it stands.
+func count(photos *statusPhotos, entry *folder.Entry) {
+	photos.Sent++
+	switch {
+	case entry.Status == folder.StatusSucceeded:
+		photos.Measured++
+	case entry.Status == folder.StatusCancelled || entry.Status == folder.StatusRefused || (entry.Status == folder.StatusSkipped && entry.Code == folder.CodeBatchStopped):
+		photos.NotMeasured++
+	case entry.Running():
+		photos.UnderWay++
+	default:
+		photos.Failed++
+	}
+}
+
+// photoWords says photos by where they stand.
+func photoWords(p statusPhotos) string {
+	var parts []string
+	for _, part := range []struct {
+		n     int
+		words string
+	}{{p.Measured, "measured"}, {p.NotMeasured, "not measured"}, {p.UnderWay, "under way"}, {p.Failed, "failed or not run, for the next run to send"}} {
+		if part.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", part.n, part.words))
+		}
+	}
+	return fmt.Sprintf("%d %s sent; %s", p.Sent, plural(p.Sent, "photo", "photos"), strings.Join(parts, ", "))
+}
+
 // shownBatches bounds the batches status lists, the newest first.
 const shownBatches = 10
 
@@ -148,11 +179,8 @@ const shownBatches = 10
 // each batch that has not ended read again from the API; nil when the
 // folder has no record.
 func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusFolder, error) {
-	root, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(folder.RecordPath(root)); err != nil {
+	root, found := folder.FindRoot(dir)
+	if !found {
 		return nil, nil
 	}
 	record, err := folder.LoadRecord(root)
@@ -160,21 +188,18 @@ func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusF
 		return nil, err
 	}
 	out := &statusFolder{Path: root, Batches: []statusBatch{}}
+	alone := statusPhotos{}
 	for _, entry := range record.Photos {
 		if entry.Analysis == "" && entry.Batch == "" {
 			continue
 		}
-		out.Photos.Sent++
-		switch {
-		case entry.Status == folder.StatusSucceeded:
-			out.Photos.Measured++
-		case entry.Status == folder.StatusCancelled || entry.Status == folder.StatusRefused || (entry.Status == folder.StatusSkipped && entry.Code == folder.CodeBatchStopped):
-			out.Photos.NotMeasured++
-		case entry.Running():
-			out.Photos.UnderWay++
-		default:
-			out.Photos.Failed++
+		count(&out.Photos, entry)
+		if entry.Batch == "" {
+			count(&alone, entry)
 		}
+	}
+	if alone.Sent > 0 {
+		out.Alone = &alone
 	}
 	ids := make([]string, 0, len(record.Batches))
 	for id := range record.Batches {
@@ -196,17 +221,7 @@ func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusF
 }
 
 func printFolder(table *tabwriter.Writer, where *statusFolder) {
-	p := where.Photos
-	var parts []string
-	for _, part := range []struct {
-		n     int
-		words string
-	}{{p.Measured, "measured"}, {p.NotMeasured, "not measured"}, {p.UnderWay, "under way"}, {p.Failed, "failed or not run, for the next run to send"}} {
-		if part.n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", part.n, part.words))
-		}
-	}
-	fmt.Fprintf(table, "Folder\t%s: %d %s sent; %s\n", where.Path, p.Sent, plural(p.Sent, "photo", "photos"), strings.Join(parts, ", "))
+	fmt.Fprintf(table, "Folder\t%s: %s\n", where.Path, photoWords(where.Photos))
 	for i, b := range where.Batches {
 		if i == shownBatches {
 			fmt.Fprintf(table, "\tand %d older\n", len(where.Batches)-shownBatches)
@@ -225,6 +240,9 @@ func printFolder(table *tabwriter.Writer, where *statusFolder) {
 			words += "; stopped: " + codeAndReason(b.Code, b.Reason)
 		}
 		fmt.Fprintf(table, "%s\t%s  %s  %s  %s\n", label, b.ID, b.Status, words, when)
+	}
+	if where.Alone != nil {
+		fmt.Fprintf(table, "Sent alone\t%s\n", photoWords(*where.Alone))
 	}
 }
 

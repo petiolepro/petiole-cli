@@ -167,6 +167,26 @@ func RecordPath(root string) string {
 	return filepath.Join(root, Out, RecordName)
 }
 
+// FindRoot is the measured folder dir is in: dir itself, or the nearest
+// folder above it with a record, as a folder inside a measured one is
+// part of it.
+func FindRoot(dir string) (string, bool) {
+	at, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if info, err := os.Stat(RecordPath(at)); err == nil && info.Mode().IsRegular() {
+			return at, true
+		}
+		parent := filepath.Dir(at)
+		if parent == at {
+			return "", false
+		}
+		at = parent
+	}
+}
+
 // LoadRecord reads the record of the folder at root; one with nothing in
 // it when there is none.
 func LoadRecord(root string) (*Record, error) {

@@ -54,7 +54,8 @@ One binary, for Windows, macOS and Linux.
 | `petiole login` | Asks for an API key, checks it with one call to the API, and keeps it on this computer. A key the API does not accept is not kept. |
 | `petiole login --with-key` | The same, reading the key from standard input: `petiole login --with-key < key.txt`. |
 | `petiole measure [folder or photo]` | Measures the photos of the folder it is run in, or of the one given, and of the folders inside it; or one photo. In a terminal it is the live view, which starts at once and leaves at the end; `--plain`, or an output that is no terminal, gives a line a photo. `--dry-run` checks and sends nothing; `--limit n` sends at most n; `--again` sends again the photos a batch's stop kept from running; `--daily-limit n` is the photos your organisation's batches may start a day, if it is not 5,000. |
-| `petiole status [folder]` | Says which key is kept and which workflows it may use; in a folder that was measured, or the one given, where its photos and its batches stand. `--json` for a script. |
+| `petiole status [folder]` | Says which key is kept and which workflows it may use; in a folder that was measured, or the one given, where its photos stand and each of its runs: its batches, the newest first, by id, with their counts, and the photos sent alone. A folder inside a measured one is part of it. `--json` for a script. |
+| `petiole open [folder]` | Opens the folder of results, `Petiole/`, of the measured folder it is run in, or of the one given, in the system's file manager. |
 | `petiole logout` | Removes the key from this computer. |
 | `petiole version` | Prints the version. |
 
