@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -34,25 +33,6 @@ const (
 	// KeysPage is where a key is made and revoked.
 	KeysPage = "https://platform.petiole.pro/keys"
 )
-
-const usage = `petiole measures plants in photos with the Petiole API.
-
-In a terminal, petiole alone checks the folder it is run in and shows
-what it would send; Enter sends it, and the run is followed live.
-
-Usage:
-  petiole login      keep an API key on this computer
-  petiole measure    measure the photos of this folder, or of the one given
-  petiole status     say whose key is kept, what it may use, and where
-                     this folder's runs stand
-  petiole open       open this folder's results
-  petiole logout     remove the key from this computer
-  petiole version    print the version
-  petiole help       print this
-
-A key is made at ` + KeysPage + `.
-In a script, give it in the PETIOLE_API_KEY variable instead of logging in.
-`
 
 // Env is what a command reads and writes.
 type Env struct {
@@ -82,56 +62,22 @@ type Env struct {
 
 // Run runs the command of args and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
-	if len(args) == 0 {
-		return alone(ctx, env)
+	name, given := "", len(args) > 0
+	if given {
+		name, args = args[0], args[1:]
 	}
-	switch args[0] {
-	case "login":
-		return login(ctx, args[1:], env)
-	case "logout":
-		return logout(args[1:], env)
-	case "measure":
-		return measure(ctx, args[1:], env)
-	case "status":
-		return status(ctx, args[1:], env)
-	case "open":
-		return open(args[1:], env)
-	case "version", "--version", "-v":
-		fmt.Fprintln(env.Stdout, "petiole "+env.Version)
-		return ExitOK
-	case "help", "--help", "-h":
-		fmt.Fprint(env.Stdout, usage)
-		return ExitOK
+	command, found := find(name)
+	if !found || (given && command.Name == "") {
+		fmt.Fprintf(env.Stderr, "petiole: no command %q.\n\n%s", name, Usage())
+		return ExitUsage
 	}
-	fmt.Fprintf(env.Stderr, "petiole: no command %q.\n\n%s", args[0], usage)
-
-	return ExitUsage
-}
-
-// flags makes a command's flag set; its usage goes to stderr.
-func flags(env Env, name, synopsis string) *flag.FlagSet {
-	set := flag.NewFlagSet(name, flag.ContinueOnError)
-	set.SetOutput(env.Stderr)
-	set.Usage = func() {
-		fmt.Fprintf(env.Stderr, "Usage: petiole %s\n", synopsis)
-		set.PrintDefaults()
+	set, run := command.flagSet(env.Stderr)
+	args, ok := parseArgs(env, set, args, command.MaxArgs)
+	if !ok {
+		return ExitUsage
 	}
 
-	return set
-}
-
-// parse parses a command's flags and refuses anything left over.
-func parse(env Env, set *flag.FlagSet, args []string) bool {
-	if err := set.Parse(args); err != nil {
-		return false
-	}
-	if set.NArg() > 0 {
-		fmt.Fprintf(env.Stderr, "petiole %s: %q is not expected.\n", set.Name(), set.Arg(0))
-		set.Usage()
-		return false
-	}
-
-	return true
+	return run(ctx, env, args)
 }
 
 // origin is the API's origin the command calls, and the account its key is
@@ -215,12 +161,12 @@ func writeJSON(w io.Writer, value any) {
 // otherwise what petiole does.
 func alone(ctx context.Context, env Env) int {
 	if env.Screen == nil {
-		fmt.Fprint(env.Stdout, usage)
+		fmt.Fprint(env.Stdout, Usage())
 		return ExitOK
 	}
 	if _, account, err := origin(env); err == nil {
 		if _, _, err := env.Store(account).Get(); errors.Is(err, credentials.ErrNoKey) {
-			fmt.Fprint(env.Stdout, usage)
+			fmt.Fprint(env.Stdout, Usage())
 			return ExitOK
 		}
 	}

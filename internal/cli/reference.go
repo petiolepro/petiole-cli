@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+
+	"github.com/petiolepro/petiole-cli/internal/folder"
+)
+
+// ReferenceSchema is the version of the reference's shape. It changes
+// when a field is taken away or changes its meaning, not when one is
+// added.
+const ReferenceSchema = 1
+
+// Reference is petiole written out for the platform's docs, which pin a
+// release's and render their command line's pages from it: its commands
+// and their flags, its exit codes, the variables a user may set, and the
+// files written beside the photos with the table's columns. Every part is
+// read from what the binary runs with.
+type Reference struct {
+	Schema      int            `json:"schema"`
+	Name        string         `json:"name"`
+	Version     string         `json:"version"`
+	Commands    []CommandRef   `json:"commands"`
+	ExitCodes   []ExitCode     `json:"exitCodes"`
+	Environment []Variable     `json:"environment"`
+	Files       []FileRef      `json:"files"`
+	Table       TableReference `json:"table"`
+}
+
+// CommandRef is a command in the reference.
+type CommandRef struct {
+	// Name is "" for petiole alone.
+	Name      string     `json:"name"`
+	Aliases   []string   `json:"aliases,omitempty"`
+	Usage     string     `json:"usage"`
+	Arguments string     `json:"arguments,omitempty"`
+	Summary   string     `json:"summary"`
+	Flags     []FlagRef  `json:"flags"`
+	ExitCodes []ExitCode `json:"exitCodes,omitempty"`
+}
+
+// FlagRef is a flag of a command.
+type FlagRef struct {
+	// Name is without its dashes; both - and -- are taken.
+	Name string `json:"name"`
+	// Type is boolean, integer or string.
+	Type string `json:"type"`
+	// Value names what the flag takes, as the usage does; "" for a boolean.
+	Value string `json:"value,omitempty"`
+	// Default is left out when it is the type's zero.
+	Default string `json:"default,omitempty"`
+	About   string `json:"about"`
+}
+
+// FileRef is a file or a folder written beside the photos.
+type FileRef struct {
+	Path  string `json:"path"`
+	About string `json:"about"`
+}
+
+// TableReference is the table of results and its columns.
+type TableReference struct {
+	Path    string          `json:"path"`
+	Columns []folder.Column `json:"columns"`
+}
+
+// NewReference is petiole's reference, for the release version.
+func NewReference(version string) Reference {
+	reference := Reference{
+		Schema:      ReferenceSchema,
+		Name:        "petiole",
+		Version:     version,
+		ExitCodes:   ExitCodes,
+		Environment: Environment,
+		Files: []FileRef{
+			{Path: path.Join(folder.Out, folder.RecordName), About: "what was sent: each photo's content digest, its analysis or batch, and how it ended, so the next run sends only the new photos, those changed since, and those whose analysis failed"},
+			{Path: path.Join(folder.Out, folder.TableName), About: "the table of results, written whole after every run: a row a leaf of each photo measured, and a row for each photo not measured, with why"},
+			{Path: path.Join(folder.Out, folder.MarkedDir) + "/", About: fmt.Sprintf("each photo measured, the right way up, at most %d pixels a side, each leaf outlined and numbered as in the table", folder.MarkedLongest)},
+		},
+		Table: TableReference{Path: path.Join(folder.Out, folder.TableName), Columns: folder.Columns},
+	}
+	for _, command := range Commands() {
+		set, _ := command.flagSet(io.Discard)
+		ref := CommandRef{
+			Name:      command.Name,
+			Aliases:   command.Aliases,
+			Usage:     command.synopsis(set),
+			Arguments: command.Args,
+			Summary:   strings.ReplaceAll(command.Summary, "\n", " "),
+			Flags:     []FlagRef{},
+			ExitCodes: command.Exits,
+		}
+		set.VisitAll(func(f *flag.Flag) {
+			value, about := flag.UnquoteUsage(f)
+			flagRef := FlagRef{Name: f.Name, Type: flagType(f), Value: value, About: about}
+			if !zero(f) {
+				flagRef.Default = f.DefValue
+			}
+			ref.Flags = append(ref.Flags, flagRef)
+		})
+		reference.Commands = append(reference.Commands, ref)
+	}
+
+	return reference
+}
+
+// WriteReference writes petiole's reference for the release version as
+// JSON, the same for the same commit.
+func WriteReference(w io.Writer, version string) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+
+	return encoder.Encode(NewReference(version))
+}
+
+func flagType(f *flag.Flag) string {
+	getter, ok := f.Value.(flag.Getter)
+	if !ok {
+		panic("petiole: flag --" + f.Name + " has no type the reference knows")
+	}
+	switch getter.Get().(type) {
+	case bool:
+		return "boolean"
+	case int, int64, uint, uint64:
+		return "integer"
+	case string:
+		return "string"
+	}
+	panic("petiole: flag --" + f.Name + " has no type the reference knows")
+}
+
+// zero says whether a flag's default is its type's zero, which the usage
+// leaves unsaid too.
+func zero(f *flag.Flag) bool {
+	switch f.DefValue {
+	case "", "false", "0":
+		return true
+	}
+
+	return false
+}

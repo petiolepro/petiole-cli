@@ -1,0 +1,304 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/petiolepro/petiole-cli/internal/credentials"
+)
+
+// A Command is one of petiole's. Commands is the one place a command and
+// its flags are declared: Run dispatches from it, the usage is written
+// from it, and so is the reference the platform's docs render
+// (WriteReference), so none of the three can name what the others do not.
+type Command struct {
+	// Name is what is typed after petiole; "" for petiole alone.
+	Name string
+	// Aliases are other words for it, such as --help.
+	Aliases []string
+	// Args names what it takes after its flags, such as "[folder]".
+	Args string
+	// MaxArgs is how many of them it takes.
+	MaxArgs int
+	// Summary is its line in the usage; a newline wraps it there.
+	Summary string
+	// Exits are what its exit codes mean, where they say more than
+	// ExitCodes.
+	Exits []ExitCode
+	// define declares its flags on set, and gives what runs it once they
+	// are parsed. A command has no other way to a flag.
+	define func(set *flag.FlagSet) runner
+}
+
+// runner runs a command with its arguments, its flags parsed.
+type runner func(ctx context.Context, env Env, args []string) int
+
+// An ExitCode is a code a command exits with, and what it means.
+type ExitCode struct {
+	Code  int    `json:"code"`
+	About string `json:"about"`
+}
+
+// ExitCodes are every command's.
+var ExitCodes = []ExitCode{
+	{ExitOK, "done"},
+	{ExitFailed, "it could not, and said why"},
+	{ExitUsage, "the command line itself is wrong"},
+}
+
+// The variables of the environment that petiole reads, beside EnvAPI,
+// which is a test's.
+const (
+	// EnvNoColor, set to anything, leaves the colours out of the live view.
+	EnvNoColor = "NO_COLOR"
+	// EnvTerm set to TermDumb gives plain lines in place of the live view.
+	EnvTerm  = "TERM"
+	TermDumb = "dumb"
+)
+
+// A Variable is one of the environment that a user may set.
+type Variable struct {
+	Name string `json:"name"`
+	// Value is the one value that counts, if only one does.
+	Value string `json:"value,omitempty"`
+	About string `json:"about"`
+}
+
+// Environment are the variables a user may set.
+var Environment = []Variable{
+	{Name: credentials.EnvKey, About: "an API key, used in place of the one kept and kept nowhere, as in a script or a CI job; petiole login is then not needed"},
+	{Name: EnvNoColor, About: "set to anything, leaves the colours out of the live view"},
+	{Name: EnvTerm, Value: TermDumb, About: "gives plain lines in place of the live view"},
+}
+
+// Commands are petiole's, in the usage's order.
+func Commands() []Command {
+	return []Command{
+		{
+			Summary: "in a terminal, check the folder it is run in and show what would be sent; Enter sends it, and the run is followed live. Outside a terminal, or with no key kept, print the usage",
+			define: func(*flag.FlagSet) runner {
+				return func(ctx context.Context, env Env, _ []string) int { return alone(ctx, env) }
+			},
+		},
+		{
+			Name:    "login",
+			Summary: "keep an API key on this computer",
+			define: func(set *flag.FlagSet) runner {
+				withKey := set.Bool("with-key", false, "read the key from standard input instead of asking for it")
+				return func(ctx context.Context, env Env, _ []string) int { return login(ctx, env, *withKey) }
+			},
+		},
+		{
+			Name:    "measure",
+			Args:    "[folder or photo]",
+			MaxArgs: 1,
+			Summary: "measure the photos of this folder, or of the one given",
+			Exits: []ExitCode{
+				{ExitOK, "every photo sent has ended, measured or not"},
+				{ExitFailed, "some photos failed, were not sent, still run, or their result could not be read; or it could not run, and said why"},
+			},
+			define: func(set *flag.FlagSet) runner {
+				var o measureOptions
+				set.BoolVar(&o.dryRun, "dry-run", false, "check the folder and say what would be sent, and send nothing")
+				set.BoolVar(&o.plain, "plain", false, "a line a photo, even in a terminal")
+				set.BoolVar(&o.again, "again", false, "send again the photos a batch's stop kept from running")
+				set.IntVar(&o.limit, "limit", 0, "send at most `n` photos in this run")
+				set.IntVar(&o.dailyLimit, "daily-limit", 0, fmt.Sprintf("the organisation's batches may start `n` photos a day: %d unless it was raised, which a key cannot read", DefaultBatchDailyLimit))
+				return func(ctx context.Context, env Env, args []string) int { return measure(ctx, env, o, args) }
+			},
+		},
+		{
+			Name:    "status",
+			Args:    "[folder]",
+			MaxArgs: 1,
+			Summary: "say which key is kept, what it may use, and where\nthis folder's runs stand",
+			define: func(set *flag.FlagSet) runner {
+				asJSON := set.Bool("json", false, "print JSON, for a script")
+				return func(ctx context.Context, env Env, args []string) int { return status(ctx, env, *asJSON, args) }
+			},
+		},
+		{
+			Name:    "open",
+			Args:    "[folder]",
+			MaxArgs: 1,
+			Summary: "open this folder's results",
+			define: func(*flag.FlagSet) runner {
+				return func(_ context.Context, env Env, args []string) int { return open(env, args) }
+			},
+		},
+		{
+			Name:    "logout",
+			Summary: "remove the key from this computer",
+			define: func(*flag.FlagSet) runner {
+				return func(_ context.Context, env Env, _ []string) int { return logout(env) }
+			},
+		},
+		{
+			Name:    "version",
+			Aliases: []string{"--version", "-v"},
+			Summary: "print the version",
+			define: func(*flag.FlagSet) runner {
+				return func(_ context.Context, env Env, _ []string) int {
+					fmt.Fprintln(env.Stdout, "petiole "+env.Version)
+					return ExitOK
+				}
+			},
+		},
+		{
+			Name:    "help",
+			Aliases: []string{"--help", "-h"},
+			Args:    "[command]",
+			MaxArgs: 1,
+			Summary: "print this, or a command's usage",
+			define: func(*flag.FlagSet) runner {
+				return func(_ context.Context, env Env, args []string) int { return help(env, args) }
+			},
+		},
+	}
+}
+
+// find is the command of a name or an alias; "" is petiole alone.
+func find(name string) (Command, bool) {
+	for _, command := range Commands() {
+		if command.Name == name {
+			return command, true
+		}
+		for _, alias := range command.Aliases {
+			if alias == name {
+				return command, true
+			}
+		}
+	}
+
+	return Command{}, false
+}
+
+// flagSet is the command's flags, unparsed, and what runs it once they
+// are; their errors and the usage go to output.
+func (c Command) flagSet(output io.Writer) (*flag.FlagSet, runner) {
+	set := flag.NewFlagSet(c.Name, flag.ContinueOnError)
+	set.SetOutput(output)
+	set.Usage = func() {
+		fmt.Fprintf(set.Output(), "Usage: %s\n", c.synopsis(set))
+		set.PrintDefaults()
+	}
+
+	return set, c.define(set)
+}
+
+// synopsis is the command's usage line, its flags in their names' order.
+func (c Command) synopsis(set *flag.FlagSet) string {
+	words := []string{"petiole"}
+	if c.Name != "" {
+		words = append(words, c.Name)
+	}
+	set.VisitAll(func(f *flag.Flag) {
+		if value, _ := flag.UnquoteUsage(f); value != "" {
+			words = append(words, "[--"+f.Name+" "+value+"]")
+		} else {
+			words = append(words, "[--"+f.Name+"]")
+		}
+	})
+	if c.Args != "" {
+		words = append(words, c.Args)
+	}
+
+	return strings.Join(words, " ")
+}
+
+const usageHead = `petiole measures plants in photos with the Petiole API.
+
+In a terminal, petiole alone checks the folder it is run in and shows
+what it would send; Enter sends it, and the run is followed live.
+
+Usage:
+`
+
+const usageFoot = `
+A key is made at ` + KeysPage + `.
+In a script, give it in the ` + credentials.EnvKey + ` variable instead of logging in.
+`
+
+// usageIndent is where a command's summary starts in the usage.
+const usageIndent = len("  petiole ") + 11
+
+// Usage is what petiole is, and its commands.
+func Usage() string {
+	var text strings.Builder
+	text.WriteString(usageHead)
+	for _, command := range Commands() {
+		if command.Name == "" {
+			continue
+		}
+		summary := strings.ReplaceAll(command.Summary, "\n", "\n"+strings.Repeat(" ", usageIndent))
+		fmt.Fprintf(&text, "  petiole %-10s %s\n", command.Name, summary)
+	}
+	text.WriteString(usageFoot)
+
+	return text.String()
+}
+
+// help prints the usage, or a command's: its line, what it does, and its
+// flags.
+func help(env Env, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprint(env.Stdout, Usage())
+		return ExitOK
+	}
+	command, found := find(args[0])
+	if !found || command.Name == "" {
+		fmt.Fprintf(env.Stderr, "petiole help: no command %q.\n\n%s", args[0], Usage())
+		return ExitUsage
+	}
+	set, _ := command.flagSet(env.Stdout)
+	fmt.Fprintf(env.Stdout, "Usage: %s\n\n%s.\n", command.synopsis(set), sentence(command.Summary))
+	if hasFlags(set) {
+		fmt.Fprintln(env.Stdout)
+		set.PrintDefaults()
+	}
+
+	return ExitOK
+}
+
+func hasFlags(set *flag.FlagSet) bool {
+	found := false
+	set.VisitAll(func(*flag.Flag) { found = true })
+
+	return found
+}
+
+// sentence is a summary on one line, with a capital.
+func sentence(summary string) string {
+	text := strings.ReplaceAll(summary, "\n", " ")
+	first, size := utf8.DecodeRuneInString(text)
+
+	return string(unicode.ToUpper(first)) + text[size:]
+}
+
+// parseArgs parses a command's flags, which may come before or after its
+// arguments, and refuses more arguments than it takes.
+func parseArgs(env Env, set *flag.FlagSet, args []string, most int) ([]string, bool) {
+	var positional []string
+	for {
+		if err := set.Parse(args); err != nil {
+			return nil, false
+		}
+		if set.NArg() == 0 {
+			break
+		}
+		positional = append(positional, set.Arg(0))
+		args = set.Args()[1:]
+	}
+	if len(positional) > most {
+		fmt.Fprintf(env.Stderr, "petiole %s: %q is not expected.\n", set.Name(), positional[most])
+		set.Usage()
+		return nil, false
+	}
+
+	return positional, true
+}

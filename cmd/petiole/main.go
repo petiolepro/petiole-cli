@@ -56,7 +56,7 @@ func main() {
 		Open: cli.OpenFolder,
 	}
 	// The live view takes a terminal that both reads keys and shows it.
-	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("TERM") != "dumb" {
+	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv(cli.EnvTerm) != cli.TermDumb {
 		env.Screen = tui.NewTerminal(os.Stdin, os.Stdout)
 	}
 	if input := int(os.Stdin.Fd()); term.IsTerminal(input) {

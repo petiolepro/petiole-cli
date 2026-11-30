@@ -9,12 +9,7 @@ import (
 
 // login asks for a key, checks it with one call and keeps it. A key the
 // API does not accept is not kept.
-func login(ctx context.Context, args []string, env Env) int {
-	set := flags(env, "login", "login [--with-key]")
-	withKey := set.Bool("with-key", false, "read the key from standard input instead of asking for it")
-	if !parse(env, set, args) {
-		return ExitUsage
-	}
+func login(ctx context.Context, env Env, withKey bool) int {
 	base, account, err := origin(env)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole login:", err)
@@ -23,12 +18,12 @@ func login(ctx context.Context, args []string, env Env) int {
 
 	var key string
 	switch {
-	case *withKey || env.ReadSecret == nil:
+	case withKey || env.ReadSecret == nil:
 		// A line of standard input, as `petiole login --with-key < key.txt`.
 		// Without --with-key a person may be waiting at a window that is no
 		// terminal to the command, such as Git Bash on Windows: ask, rather
 		// than wait in silence.
-		if !*withKey {
+		if !withKey {
 			fmt.Fprintln(env.Stderr, "Make an API key at "+KeysPage+", paste it here and press Enter.")
 			fmt.Fprintln(env.Stderr, "It will show as you paste it: standard input is not a terminal here.")
 		}

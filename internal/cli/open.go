@@ -10,12 +10,7 @@ import (
 // open opens the folder of results of the measured folder it is run in,
 // or of the one given: the table and the marked photos, in the system's
 // file manager. A folder inside a measured one opens that one's.
-func open(args []string, env Env) int {
-	set := flags(env, "open", "open [folder]")
-	paths, ok := parseWithArgs(env, set, args, 1)
-	if !ok {
-		return ExitUsage
-	}
+func open(env Env, paths []string) int {
 	dir := "."
 	if len(paths) == 1 {
 		dir = paths[0]

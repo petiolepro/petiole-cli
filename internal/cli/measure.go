@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -34,22 +33,18 @@ const (
 	perMinute = 50
 )
 
+// measureOptions are petiole measure's flags.
+type measureOptions struct {
+	dryRun, plain, again bool
+	limit, dailyLimit    int
+}
+
 // measure checks a folder's photos against what the workflow takes, then
 // sends each as an analysis and follows it to its end, writing the table
 // and the marked photos beside them. In a terminal it is the live view;
 // with --plain, or when the output is no terminal, a line a photo.
-func measure(ctx context.Context, args []string, env Env) int {
-	set := flags(env, "measure", "measure [--dry-run] [--plain] [--again] [--limit n] [--daily-limit n] [folder or photo]")
-	dryRun := set.Bool("dry-run", false, "check the folder and say what would be sent, and send nothing")
-	plain := set.Bool("plain", false, "a line a photo, even in a terminal")
-	again := set.Bool("again", false, "send again the photos a batch's stop kept from running")
-	limit := set.Int("limit", 0, "send at most this many photos in this run")
-	dailyLimit := set.Int("daily-limit", 0, fmt.Sprintf("the photos the organisation's batches may start a day, %d unless it was raised, which a key cannot read", DefaultBatchDailyLimit))
-	paths, ok := parseWithArgs(env, set, args, 1)
-	if !ok {
-		return ExitUsage
-	}
-	if *limit < 0 || *dailyLimit < 0 {
+func measure(ctx context.Context, env Env, o measureOptions, paths []string) int {
+	if o.limit < 0 || o.dailyLimit < 0 {
 		fmt.Fprintln(env.Stderr, "petiole measure: --limit and --daily-limit are counts of photos.")
 		return ExitUsage
 	}
@@ -58,15 +53,15 @@ func measure(ctx context.Context, args []string, env Env) int {
 		path = paths[0]
 	}
 
-	s, code := prepare(ctx, env, "petiole measure", path, *limit, *dailyLimit, *again)
+	s, code := prepare(ctx, env, "petiole measure", path, o.limit, o.dailyLimit, o.again)
 	if s == nil {
 		return code
 	}
-	if env.Screen != nil && !*plain && !*dryRun && s.hasFiles() {
+	if env.Screen != nil && !o.plain && !o.dryRun && s.hasFiles() {
 		return live(ctx, env, s, false)
 	}
 	s.printCheck()
-	if *dryRun {
+	if o.dryRun {
 		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(s.startWords(), "Sending", "A run would send", 1))
 		return ExitOK
 	}
@@ -487,29 +482,6 @@ func tableWords(summary folder.Summary) string {
 	}
 
 	return fmt.Sprintf("%s; %d not measured: %s.", text, summary.NotMeasured, strings.Join(why, ", "))
-}
-
-// parseWithArgs parses a command's flags, which may come before and after
-// its arguments, and takes at most most arguments.
-func parseWithArgs(env Env, set *flag.FlagSet, args []string, most int) ([]string, bool) {
-	var positional []string
-	for {
-		if err := set.Parse(args); err != nil {
-			return nil, false
-		}
-		if set.NArg() == 0 {
-			break
-		}
-		positional = append(positional, set.Arg(0))
-		args = set.Args()[1:]
-	}
-	if len(positional) > most {
-		fmt.Fprintf(env.Stderr, "petiole %s: %q is not expected.\n", set.Name(), positional[most])
-		set.Usage()
-		return nil, false
-	}
-
-	return positional, true
 }
 
 // usedOn is how many of the key's analyses ended on day, UTC, whatever

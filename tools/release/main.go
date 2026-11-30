@@ -1,7 +1,8 @@
 // Command release makes what a tag's release publishes: petiole built for
-// each system, an archive of each with its checksum, and the manifests
-// that install it, Homebrew's formula, Scoop's manifest and winget's,
-// written with those checksums.
+// each system, an archive of each with its checksum, the manifests that
+// install it, Homebrew's formula, Scoop's manifest and winget's, written
+// with those checksums, and commands.json, petiole written out for the
+// platform's docs.
 //
 //	go run ./tools/release -version 0.1.0 -out dist
 package main
@@ -24,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/petiolepro/petiole-cli/internal/cli"
 )
 
 // Repo is where the releases are.
@@ -123,11 +126,20 @@ func release(version, out string) error {
 		fmt.Printf("%s  %s\n", hex.EncodeToString(sum[:]), name)
 	}
 
+	reference, err := Reference(version)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(reference))
+	sums := append(append([]Archive(nil), archives...), Archive{Name: ReferenceName, SHA256: hex.EncodeToString(sum[:])})
+	fmt.Printf("%s  %s\n", hex.EncodeToString(sum[:]), ReferenceName)
+
 	written := map[string]string{
-		"SHA256SUMS":   Checksums(archives),
+		"SHA256SUMS":   Checksums(sums),
 		"petiole.rb":   Formula(version, archives),
 		"petiole.json": Scoop(version, archives),
-		"notes.md":     Notes(version, archives),
+		"notes.md":     Notes(version, sums),
+		ReferenceName:  reference,
 	}
 	for name, text := range Winget(version, archives, date) {
 		written[filepath.Join("winget", name)] = text
@@ -143,6 +155,20 @@ func release(version, out string) error {
 	}
 
 	return nil
+}
+
+// ReferenceName is the release's file of petiole written out, which the
+// platform's docs pin and render.
+const ReferenceName = "commands.json"
+
+// Reference is petiole written out for the release version.
+func Reference(version string) (string, error) {
+	var text bytes.Buffer
+	if err := cli.WriteReference(&text, version); err != nil {
+		return "", err
+	}
+
+	return text.String(), nil
 }
 
 // build is petiole for a target: static, without the paths of the machine
@@ -215,7 +241,8 @@ func zipOf(files []file, date time.Time) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-// Checksums is the release's SHA256SUMS, as sha256sum writes it.
+// Checksums is the release's SHA256SUMS, as sha256sum writes it, of the
+// archives and of commands.json.
 func Checksums(archives []Archive) string {
 	lines := make([]string, len(archives))
 	for i, a := range archives {

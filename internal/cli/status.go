@@ -64,13 +64,7 @@ type statusWorkflow struct {
 // status says which key is kept and, by asking the API, what it may use;
 // and, in a folder that was measured, where its photos and its batches
 // stand.
-func status(ctx context.Context, args []string, env Env) int {
-	set := flags(env, "status", "status [--json] [folder]")
-	asJSON := set.Bool("json", false, "print JSON, for a script")
-	paths, ok := parseWithArgs(env, set, args, 1)
-	if !ok {
-		return ExitUsage
-	}
+func status(ctx context.Context, env Env, asJSON bool, paths []string) int {
 	dir, given := ".", len(paths) == 1
 	if given {
 		dir = paths[0]
@@ -83,7 +77,7 @@ func status(ctx context.Context, args []string, env Env) int {
 
 	key, source, err := env.Store(account).Get()
 	if errors.Is(err, credentials.ErrNoKey) {
-		if *asJSON {
+		if asJSON {
 			writeJSON(env.Stdout, statusJSON{API: base, Workflows: []statusWorkflow{}})
 		} else {
 			fmt.Fprintln(env.Stdout, "Not signed in. Run `petiole login` with a key from "+KeysPage+".")
@@ -113,7 +107,7 @@ func status(ctx context.Context, args []string, env Env) int {
 		return ExitFailed
 	}
 
-	if *asJSON {
+	if asJSON {
 		out := statusJSON{SignedIn: true, Key: Mask(key), KeySource: string(source), API: base, Workflows: []statusWorkflow{}, Folder: where}
 		for _, workflow := range workflows {
 			out.Workflows = append(out.Workflows, statusWorkflow{ID: workflow.ID, Name: workflow.Name})

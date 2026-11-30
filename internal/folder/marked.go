@@ -43,8 +43,10 @@ type Outline struct {
 }
 
 const (
-	// markedLongest bounds the longer side of a marked photo, in pixels.
-	markedLongest = 2000
+	// MarkedDir is the folder of the marked photos, inside Out.
+	MarkedDir = "marked"
+	// MarkedLongest bounds the longer side of a marked photo, in pixels.
+	MarkedLongest = 2000
 	markedQuality = 88
 )
 
@@ -55,7 +57,7 @@ var markColor = color.RGBA{R: 255, G: 40, B: 160, A: 255}
 // MarkedName is where a photo's marked copy goes inside Out: marked/ and
 // its path, as a JPEG.
 func MarkedName(rel string) string {
-	name := path.Join("marked", rel)
+	name := path.Join(MarkedDir, rel)
 	if ext := strings.ToLower(path.Ext(rel)); ext != ".jpg" && ext != ".jpeg" {
 		name += ".jpg"
 	}
@@ -90,7 +92,7 @@ func AreaFraction(polygon []Point) float64 {
 }
 
 // DrawMarked writes to dst the photo at src as it is shown upright, at
-// most markedLongest pixels on its longer side, with each outline drawn
+// most MarkedLongest pixels on its longer side, with each outline drawn
 // and its number beside it.
 func DrawMarked(src, dst string, outlines []Outline) error {
 	data, err := os.ReadFile(src)
@@ -101,7 +103,7 @@ func DrawMarked(src, dst string, outlines []Outline) error {
 	if err != nil {
 		return fmt.Errorf("the photo could not be decoded here: %w", err)
 	}
-	canvas := orient(shrink(photo, markedLongest), Orientation(data))
+	canvas := orient(shrink(photo, MarkedLongest), Orientation(data))
 	width, height := canvas.Bounds().Dx(), canvas.Bounds().Dy()
 	longest := max(width, height)
 	stroke := max(2, longest/500)

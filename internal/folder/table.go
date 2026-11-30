@@ -11,9 +11,39 @@ import (
 // TableName is the table of results, in Out.
 const TableName = "results.csv"
 
-// tableColumns are the folder runner's, so the same folder gives the same
-// table whichever measured it.
-var tableColumns = []string{"file", "leaf", "area_cm2", "perimeter_cm", "scale_px_per_cm", "confidence", "status", "reason", "analysis"}
+// A Column is one of the table's: its name, the unit of its values or the
+// values it takes, and what it holds.
+type Column struct {
+	Name   string   `json:"name"`
+	Unit   string   `json:"unit,omitempty"`
+	Values []string `json:"values,omitempty"`
+	About  string   `json:"about"`
+}
+
+// Columns are the table's, in order: the folder runner's, so the same
+// folder gives the same table whichever measured it. The header is written
+// from them, and so is the reference the docs render.
+var Columns = []Column{
+	{Name: "file", About: "the photo's path inside the folder, its folders joined by /"},
+	{Name: "leaf", About: "the leaf's number on the photo, as the marked photo numbers it; empty on the row of a photo not measured"},
+	{Name: "area_cm2", Unit: "cm²", About: "the leaf's area"},
+	{Name: "perimeter_cm", Unit: "cm", About: "the length of the leaf's outline"},
+	{Name: "scale_px_per_cm", Unit: "px/cm", About: "the photo's pixels to the centimetre, derived from the leaf: the square root of its outline's area in pixels over its area in cm²"},
+	{Name: "confidence", About: "how sure the detection of the leaf is, from 0 to 1"},
+	{Name: "status", Values: []string{statusMeasured, statusNotMeasured}, About: "whether the row is a leaf measured or a photo not measured"},
+	{Name: "reason", About: "on the row of a photo not measured, why: a code, then a colon and its words"},
+	{Name: "analysis", About: "the id of the analysis that measured the photo; empty when none was made"},
+}
+
+// columnNames is the table's header.
+func columnNames() []string {
+	names := make([]string, len(Columns))
+	for i, column := range Columns {
+		names[i] = column.Name
+	}
+
+	return names
+}
 
 // The codes of a photo that is not measured, beside the API's and the
 // check's.
@@ -146,7 +176,7 @@ func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
 	})
 	var data bytes.Buffer
 	table := csv.NewWriter(&data)
-	table.Write(tableColumns)
+	table.Write(columnNames())
 	for _, row := range rows {
 		table.Write(row.fields)
 	}

@@ -4,11 +4,7 @@ import "fmt"
 
 // logout removes the key from this computer. The key itself still works:
 // only the Keys page revokes it.
-func logout(args []string, env Env) int {
-	set := flags(env, "logout", "logout")
-	if !parse(env, set, args) {
-		return ExitUsage
-	}
+func logout(env Env) int {
 	_, account, err := origin(env)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole logout:", err)

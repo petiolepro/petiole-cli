@@ -116,3 +116,34 @@ func TestTheNotesSayHowToInstallAndTheChecksums(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsJSONIsPetioleWrittenOutForItsVersion(t *testing.T) {
+	text, err := Reference("1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference struct {
+		Schema   int    `json:"schema"`
+		Version  string `json:"version"`
+		Commands []struct {
+			Name string `json:"name"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal([]byte(text), &reference); err != nil {
+		t.Fatalf("commands.json is no JSON: %v", err)
+	}
+	if reference.Schema != 1 || reference.Version != "1.2.3" || len(reference.Commands) == 0 {
+		t.Fatalf("commands.json: %+v", reference)
+	}
+	if again, _ := Reference("1.2.3"); again != text {
+		t.Fatal("commands.json is not the same twice")
+	}
+}
+
+func TestTheChecksumsListCommandsJSON(t *testing.T) {
+	sums := append(append([]Archive(nil), archives...), Archive{Name: ReferenceName, SHA256: strings.Repeat("f", 64)})
+
+	if !strings.Contains(Checksums(sums), strings.Repeat("f", 64)+"  commands.json\n") {
+		t.Fatalf("SHA256SUMS lacks commands.json:\n%s", Checksums(sums))
+	}
+}

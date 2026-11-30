@@ -28,7 +28,7 @@ const frameEvery = 150 * time.Millisecond
 // plain lines once the terminal is given back.
 func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	model := tui.NewModel(Workflow, s.check.Root, s.checkSummary(), s.rels())
-	model.Color = env.Getenv("NO_COLOR") == ""
+	model.Color = env.Getenv(EnvNoColor) == ""
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
 	}
