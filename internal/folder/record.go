@@ -56,6 +56,46 @@ type Entry struct {
 	QueuedAt   string `json:"queuedAt,omitempty"`
 	StartedAt  string `json:"startedAt,omitempty"`
 	FinishedAt string `json:"finishedAt,omitempty"`
+	// Leaves are a measured photo's leaves, in its result's order; nil
+	// until the result is read, empty when it held none.
+	Leaves *[]Leaf `json:"leaves,omitempty"`
+	// Marked is the photo with its leaves drawn, inside Out.
+	Marked string `json:"marked,omitempty"`
+	// ResultGone says the result can no longer be read: the API keeps
+	// one 30 days.
+	ResultGone bool `json:"resultGone,omitempty"`
+	// Note says what went wrong here with a result that was read.
+	Note string `json:"note,omitempty"`
+}
+
+// Leaf is one leaf of a measured photo, as the table has it; a value the
+// result did not hold is nil. Its names are the folder runner's.
+type Leaf struct {
+	// Leaf is its number on the photo, from 1, in the result's order.
+	Leaf        int      `json:"leaf"`
+	AreaCM2     *float64 `json:"area_cm2"`
+	PerimeterCM *float64 `json:"perimeter_cm"`
+	// ScalePxPerCM is derived: the square root of the outline's area in
+	// the photo's pixels over its area in cm2. The result holds no scale.
+	ScalePxPerCM *float64 `json:"scale_px_per_cm"`
+	Confidence   *float64 `json:"confidence"`
+}
+
+// NeedsResult says a measured photo's result is to be read: its leaves,
+// or its marked copy, are not here.
+func (e *Entry) NeedsResult(root string) bool {
+	if e.Status != StatusSucceeded || e.ResultGone || e.Analysis == "" {
+		return false
+	}
+	if e.Leaves == nil {
+		return true
+	}
+	if e.Marked == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, Out, filepath.FromSlash(e.Marked)))
+
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // Ended says the photo's analysis has ended, or the API refused it:
@@ -113,6 +153,11 @@ func (r *Record) Path() string {
 	return r.path
 }
 
+// Root is the folder of photos the record is of.
+func (r *Record) Root() string {
+	return filepath.Dir(filepath.Dir(r.path))
+}
+
 // Save writes the record whole: beside itself, then moved into place, so
 // it is never found half written.
 func (r *Record) Save() error {
@@ -120,16 +165,23 @@ func (r *Record) Save() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(r.path)
+
+	return writeWhole(r.path, append(data, '\n'))
+}
+
+// writeWhole writes a file beside itself, then moves it into place, so it
+// is never found half written.
+func writeWhole(path string, data []byte) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(dir, RecordName+".*")
+	temporary, err := os.CreateTemp(dir, filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(append(data, '\n')); err != nil {
+	if _, err := temporary.Write(data); err != nil {
 		temporary.Close()
 		return err
 	}
@@ -137,5 +189,5 @@ func (r *Record) Save() error {
 		return err
 	}
 
-	return os.Rename(temporary.Name(), r.path)
+	return os.Rename(temporary.Name(), path)
 }

@@ -1,0 +1,8 @@
+file,leaf,area_cm2,perimeter_cm,scale_px_per_cm,confidence,status,reason,analysis
+IMG_0006.heic,,,,,,not_measured,image_type_not_allowed: HEIC; leaf_area_v1 takes JPEG and PNG,
+plot 1/IMG_0001.jpg,1,12,13.86,20,0.97,measured,,ANALYSIS
+plot 1/IMG_0001.jpg,2,48,27.71,20,0.91,measured,,ANALYSIS
+plot 1/IMG_0002.jpg,1,72,34.64,20,0.95,measured,,ANALYSIS
+plot 2/IMG_0003.png,1,30,21.91,25.3,0.88,measured,,ANALYSIS
+plot 2/IMG_0004.jpg,,,,,,not_measured,no_markers: The photo does not show the calibration pad.,ANALYSIS
+plot 2/IMG_0005.jpg,,,,,,not_measured,no_leaf: the analysis found no leaf,ANALYSIS

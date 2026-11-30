@@ -77,6 +77,9 @@ func jsonFields(value any) []string {
 	typ := reflect.TypeOf(value)
 	for i := range typ.NumField() {
 		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
 		names = append(names, name)
 	}
 
@@ -252,4 +255,58 @@ func TestUsageIsTheSpecsOperation(t *testing.T) {
 		t.Fatalf("Usage.days holds %s", got)
 	}
 	fields(t, s, "UsageDay", UsageDay{})
+}
+
+func TestAResultIsReadAsTheSpecSays(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "get", "/v1/analyses/{id}/result", []parameter{{"id", "path"}}, "200", "AnalysisResult")
+	operation(t, s, "get", "/v1/analyses/{id}/result", nil, "202", "AnalysisResult")
+	fields(t, s, "AnalysisResult", AnalysisResult{})
+	if got := s.Components.Schemas["ResultManifest"].Properties["objects"].Items.Ref; got != "#/components/schemas/ResultObject" {
+		t.Fatalf("ResultManifest.objects holds %s", got)
+	}
+	fields(t, s, "ResultManifest", ResultManifest{})
+	fields(t, s, "ResultObject", ResultObject{})
+}
+
+// The leaf's properties the command reads are those of the registry's
+// leaf in the spec's own example: its own, and the templates it includes.
+func TestTheLeafsPropertiesAreTheRegistrys(t *testing.T) {
+	data, err := os.ReadFile("openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	at := func(value any, keys ...string) any {
+		for _, key := range keys {
+			object, _ := value.(map[string]any)
+			value = object[key]
+		}
+		return value
+	}
+	examples, _ := at(raw, "components", "schemas", "ObjectTypesRegistry", "properties", "objectTypes", "examples").([]any)
+	if len(examples) == 0 {
+		t.Fatal("the spec has no example of the registry's object types")
+	}
+	leaf, ok := at(examples[0], "leaf").(map[string]any)
+	if !ok {
+		t.Fatalf("the registry's example has no leaf: %v", examples[0])
+	}
+	properties, _ := leaf["properties"].(map[string]any)
+	var included []string
+	for _, name := range leaf["includeProperties"].([]any) {
+		included = append(included, name.(string))
+	}
+	for _, name := range LeafProperties {
+		if _, own := properties[name]; !own && !slices.Contains(included, name) {
+			t.Errorf("the leaf has no property %s, which the command reads", name)
+		}
+	}
+	if version, _ := leaf["version"].(int); version != LeafVersion {
+		t.Errorf("the leaf is of version %v, and the command reads version %d", leaf["version"], LeafVersion)
+	}
 }

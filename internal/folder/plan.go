@@ -26,10 +26,19 @@ type Follow struct {
 	Analysis string
 }
 
+// Collect is a photo measured by an earlier run whose result is still to
+// be read.
+type Collect struct {
+	Rel      string
+	Path     string
+	Analysis string
+}
+
 // Plan is what a run does with a folder's photos.
 type Plan struct {
-	Send   []Send
-	Follow []Follow
+	Send    []Send
+	Follow  []Follow
+	Collect []Collect
 	// Measured counts the photos measured before, and NotMeasured those
 	// whose analysis ended without a measurement, or that the API
 	// refused: the same photo would end the same way, so neither is sent
@@ -56,7 +65,7 @@ func (r *Record) Plan(check Check) Plan {
 		} else {
 			var err error
 			if digest, err = Digest(photo.Path); err != nil {
-				plan.Unread = append(plan.Unread, Left{Rel: photo.Rel, Reason: "could not be read: " + reasonOf(err)})
+				plan.Unread = append(plan.Unread, Left{Rel: photo.Rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
 				continue
 			}
 		}
@@ -65,6 +74,9 @@ func (r *Record) Plan(check Check) Plan {
 			switch {
 			case entry.Status == StatusSucceeded:
 				plan.Measured++
+				if entry.NeedsResult(check.Root) {
+					plan.Collect = append(plan.Collect, Collect{Rel: photo.Rel, Path: photo.Path, Analysis: entry.Analysis})
+				}
 				continue
 			case entry.Status == StatusCancelled || entry.Status == StatusRefused:
 				plan.NotMeasured++

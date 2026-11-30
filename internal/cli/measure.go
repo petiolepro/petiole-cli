@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -125,13 +127,20 @@ func measure(ctx context.Context, args []string, env Env) int {
 	left := max(*dailyLimit-used, 0)
 
 	toSend := plan.Send
+	var held []folder.Left
 	heldByLimit, heldByDay := 0, 0
 	if *limit > 0 && len(toSend) > *limit {
 		heldByLimit = len(toSend) - *limit
+		for _, send := range toSend[*limit:] {
+			held = append(held, folder.Left{Rel: send.Rel, Code: folder.CodeNotSent, Reason: "waits for the next run, as --limit said"})
+		}
 		toSend = toSend[:*limit]
 	}
 	if len(toSend) > left {
 		heldByDay = len(toSend) - left
+		for _, send := range toSend[left:] {
+			held = append(held, folder.Left{Rel: send.Rel, Code: codeDailyLimit, Reason: "waits for the next day's analyses, after midnight UTC"})
+		}
 		toSend = toSend[:left]
 	}
 	plan.Send = toSend
@@ -157,47 +166,142 @@ func measure(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(sendWords(len(toSend), len(plan.Follow)), "Sending", "A run would send", 1))
 		return ExitOK
 	}
-	if len(toSend) == 0 && len(plan.Follow) == 0 {
-		if heldByDay > 0 {
-			return ExitFailed
-		}
-		if len(check.Photos) == 0 {
-			fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", Workflow)
-			return ExitFailed
-		}
-		fmt.Fprintln(env.Stdout, "Nothing new to send.")
-		return ExitOK
-	}
-
-	record.API, record.Workflow = base, Workflow
-	if err := record.Save(); err != nil {
-		fmt.Fprintf(env.Stderr, "petiole measure: what is sent could not be recorded in %s: %v\n", filepath.Dir(record.Path()), reasonOf(err))
+	if len(check.Photos) == 0 && len(check.Left) == 0 {
+		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", Workflow)
 		return ExitFailed
 	}
-	fmt.Fprintf(env.Stdout, "%s, up to %d at a time.\n", sendWords(len(toSend), len(plan.Follow)), options.AtOnce)
 
-	total := len(toSend) + len(plan.Follow)
-	count := 0
-	counts := map[string]int{}
-	line := func(rel, what string) {
-		count++
-		fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, rel, what)
+	code := ExitOK
+	if heldByDay > 0 {
+		code = ExitFailed
 	}
-	result := run.Run(ctx, client, record, plan, options, func(event run.Event) {
-		switch event.Kind {
-		case run.Ended:
-			counts[event.Entry.Status]++
-			line(event.Rel, endWords(event.Entry))
-		case run.Refused:
-			counts[folder.StatusRefused]++
-			line(event.Rel, "refused by the API: "+codeAndReason(event.Entry.Code, event.Entry.Reason))
-		case run.NotSent:
-			counts["notSent"]++
-			line(event.Rel, "not sent: "+event.Reason)
+	var result run.Result
+	if len(toSend)+len(plan.Follow)+len(plan.Collect) == 0 {
+		fmt.Fprintln(env.Stdout, "Nothing new to send.")
+	} else {
+		record.API, record.Workflow = base, Workflow
+		if err := record.Save(); err != nil {
+			fmt.Fprintf(env.Stderr, "petiole measure: what is sent could not be recorded in %s: %v\n", filepath.Dir(record.Path()), reasonOf(err))
+			return ExitFailed
 		}
-	})
+		if len(toSend)+len(plan.Follow) > 0 {
+			fmt.Fprintf(env.Stdout, "%s, up to %d at a time.\n", sendWords(len(toSend), len(plan.Follow)), options.AtOnce)
+		}
+		if len(plan.Collect) > 0 {
+			fmt.Fprintf(env.Stdout, "Reading the results of %d %s measured before.\n", len(plan.Collect), plural(len(plan.Collect), "photo", "photos"))
+		}
 
-	return summarise(env, base, record, result, counts, heldByDay)
+		total := len(toSend) + len(plan.Follow) + len(plan.Collect)
+		count := 0
+		counts := map[string]int{}
+		line := func(rel, what string) {
+			count++
+			fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, rel, what)
+		}
+		result = run.Run(ctx, client, record, plan, options, func(event run.Event) {
+			switch event.Kind {
+			case run.Ended:
+				// A measured photo has its line once its result is read.
+				if event.Entry.Status != folder.StatusSucceeded {
+					counts[event.Entry.Status]++
+					line(event.Rel, endWords(event.Entry))
+				}
+			case run.Measured:
+				counts[folder.StatusSucceeded]++
+				if event.Reason != "" && !event.Entry.ResultGone {
+					counts["unread"]++
+				}
+				line(event.Rel, measuredWords(event))
+			case run.Refused:
+				counts[folder.StatusRefused]++
+				line(event.Rel, "refused by the API: "+codeAndReason(event.Entry.Code, event.Entry.Reason))
+			case run.NotSent:
+				counts["notSent"]++
+				line(event.Rel, "not sent: "+event.Reason)
+			}
+		})
+		code = max(code, summarise(env, base, record, result, counts))
+	}
+
+	// The table, whole, of every photo of the folder as it stands.
+	why := append(append(notSent, result.NotSent...), held...)
+	for _, rel := range result.Unsent {
+		if result.Quota != nil {
+			why = append(why, folder.Left{Rel: rel, Code: "quota_exceeded", Reason: "the day's analyses were used up; run petiole measure again after midnight UTC"})
+		} else {
+			why = append(why, folder.Left{Rel: rel, Code: folder.CodeNotSent, Reason: "the run stopped before it was sent; run petiole measure again"})
+		}
+	}
+	summary, err := folder.WriteTable(check, record, why)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "petiole measure: the table could not be written to %s: %v\n", summary.Path, reasonOf(err))
+		return ExitFailed
+	}
+	if summary.Marked > 0 {
+		fmt.Fprintf(env.Stdout, "The leaves are drawn on the photos in %s.\n", filepath.Join(filepath.Dir(summary.Path), "marked"))
+	}
+	fmt.Fprintln(env.Stdout, tableWords(summary))
+
+	return code
+}
+
+// codeDailyLimit: a photo that waits for the next day's analyses.
+const codeDailyLimit = "daily_limit"
+
+// measuredWords says how a measured photo's result was read.
+func measuredWords(event run.Event) string {
+	switch {
+	case event.Reason != "":
+		return "measured; " + event.Reason
+	case event.Entry.Leaves == nil:
+		return "measured"
+	}
+	leaves := len(*event.Entry.Leaves)
+	if leaves == 0 {
+		return "measured, and no leaf was found"
+	}
+	what := fmt.Sprintf("measured: %d %s", leaves, plural(leaves, "leaf", "leaves"))
+	total, known := 0.0, false
+	for _, leaf := range *event.Entry.Leaves {
+		if leaf.AreaCM2 != nil {
+			total += *leaf.AreaCM2
+			known = true
+		}
+	}
+	if known {
+		what += fmt.Sprintf(", %s cm²", strconv.FormatFloat(total, 'f', 1, 64))
+	}
+	if event.Entry.Note != "" {
+		what += "; " + event.Entry.Note
+	}
+
+	return what
+}
+
+// tableWords is the run's last line: the table, how many photos were
+// measured, how many not, and why.
+func tableWords(summary folder.Summary) string {
+	text := fmt.Sprintf("%s: %d %s measured, %d %s", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"),
+		summary.Leaves, plural(summary.Leaves, "leaf", "leaves"))
+	if summary.NotMeasured == 0 {
+		return text + "."
+	}
+	codes := make([]string, 0, len(summary.Why))
+	for code := range summary.Why {
+		codes = append(codes, code)
+	}
+	sort.Slice(codes, func(i, j int) bool {
+		if summary.Why[codes[i]] != summary.Why[codes[j]] {
+			return summary.Why[codes[i]] > summary.Why[codes[j]]
+		}
+		return codes[i] < codes[j]
+	})
+	var why []string
+	for _, code := range codes {
+		why = append(why, fmt.Sprintf("%d %s", summary.Why[code], code))
+	}
+
+	return fmt.Sprintf("%s; %d not measured: %s.", text, summary.NotMeasured, strings.Join(why, ", "))
 }
 
 // parseWithArgs parses a command's flags, which may come before and after
@@ -301,7 +405,7 @@ func codeAndReason(code, reason string) string {
 }
 
 // summarise says how the run ended, and returns its exit code.
-func summarise(env Env, base string, record *folder.Record, result run.Result, counts map[string]int, heldByDay int) int {
+func summarise(env Env, base string, record *folder.Record, result run.Result, counts map[string]int) int {
 	var parts []string
 	for _, part := range []struct {
 		key, words string
@@ -355,10 +459,13 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	if counts[folder.StatusFailed] > 0 || counts["notSent"] > 0 {
 		fmt.Fprintln(env.Stdout, "The next run sends again the photos that failed or were not sent.")
 	}
+	if counts["unread"] > 0 {
+		fmt.Fprintf(env.Stdout, "The next run reads the %d %s not read now.\n", counts["unread"], plural(counts["unread"], "result", "results"))
+	}
 	fmt.Fprintf(env.Stdout, "What was sent is recorded in %s, so the next run sends only what is new.\n", record.Path())
 
-	if result.Err != nil || result.Quota != nil || unsent > 0 || running > 0 || heldByDay > 0 ||
-		counts[folder.StatusFailed] > 0 || counts["notSent"] > 0 {
+	if result.Err != nil || result.Quota != nil || unsent > 0 || running > 0 ||
+		counts[folder.StatusFailed] > 0 || counts["notSent"] > 0 || counts["unread"] > 0 {
 		return ExitFailed
 	}
 

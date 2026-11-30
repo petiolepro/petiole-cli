@@ -1,0 +1,2 @@
+# The fixtures are compared byte for byte: no line endings are changed.
+internal/cli/testdata/** -text

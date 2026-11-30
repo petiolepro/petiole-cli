@@ -159,6 +159,8 @@ type call struct {
 	header http.Header
 	// timeout bounds each attempt; readTimeout when 0.
 	timeout time.Duration
+	// status, when not nil, takes the HTTP status of a success.
+	status *int
 }
 
 // send makes a call and decodes its JSON answer into out, waiting and
@@ -192,6 +194,9 @@ func (c *Client) send(ctx context.Context, request call, out any) error {
 			return err
 		}
 		if status >= 200 && status < 300 {
+			if request.status != nil {
+				*request.status = status
+			}
 			if err := json.Unmarshal(body, out); err != nil {
 				return fmt.Errorf("the API's answer to %s %s is not what this version reads: %w", request.method, request.path, err)
 			}

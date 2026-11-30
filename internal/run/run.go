@@ -38,12 +38,15 @@ type Options struct {
 	Tries int
 	// Lost is how long the API may not answer before the run stops.
 	Lost time.Duration
+	// Collecting bounds the results being read, and their photos drawn,
+	// at once.
+	Collecting int
 }
 
 // Defaults are a run's options: 8 analyses at once of the organisation's
 // 10, so its other keys and users are not shut out.
 func Defaults(workflow string) Options {
-	return Options{Workflow: workflow, AtOnce: 8, Sending: 3, Poll: 5 * time.Second, Lag: 45 * time.Second, Tries: 3, Lost: 2 * time.Minute}
+	return Options{Workflow: workflow, AtOnce: 8, Sending: 3, Poll: 5 * time.Second, Lag: 45 * time.Second, Tries: 3, Lost: 2 * time.Minute, Collecting: 2}
 }
 
 // Kind is what happened to a photo.
@@ -59,6 +62,9 @@ const (
 	Refused
 	// NotSent: the photo could not be sent in this run, for Reason.
 	NotSent
+	// Measured: a measured photo's result was read and its leaves drawn,
+	// with Entry.Leaves; or, with Reason, it could not be.
+	Measured
 )
 
 // Event is a photo's change, as it happens.
@@ -66,7 +72,8 @@ type Event struct {
 	Kind  Kind
 	Rel   string
 	Entry folder.Entry
-	// Reason says why a photo was not sent.
+	// Reason says why a photo was not sent, or why its result was not
+	// read.
 	Reason string
 }
 
@@ -103,6 +110,20 @@ type flight struct {
 	asked  time.Time
 }
 
+// collect is a measured photo whose result is to be read.
+type collect struct {
+	rel, path, analysis string
+}
+
+type collected struct {
+	collect
+	leaves []folder.Leaf
+	marked string
+	note   string
+	gone   bool
+	err    error
+}
+
 type outcome struct {
 	send    folder.Send
 	created api.AnalysisCreated
@@ -126,6 +147,10 @@ type runner struct {
 	flights map[string]*flight
 	sending int
 	done    chan outcome
+	// toCollect are the measured photos whose result is to be read.
+	toCollect  []collect
+	collecting int
+	collected  chan collected
 	// hold is when sending may go on, after the cap or the network
 	// asked to wait.
 	hold      time.Time
@@ -151,11 +176,15 @@ func Run(ctx context.Context, client *api.Client, record *folder.Record, plan fo
 		tries:     map[string]int{},
 		flights:   map[string]*flight{},
 		done:      make(chan outcome),
+		collected: make(chan collected),
 		listWorks: true,
 		lastHeard: time.Now(),
 	}
 	for _, follow := range plan.Follow {
 		r.flights[follow.Analysis] = &flight{rel: follow.Rel}
+	}
+	for _, c := range plan.Collect {
+		r.toCollect = append(r.toCollect, collect{rel: c.Rel, path: c.Path, analysis: c.Analysis})
 	}
 	if r.report == nil {
 		r.report = func(Event) {}
@@ -187,7 +216,8 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 	}()
 	for {
 		r.startSends(sendCtx)
-		if r.sending == 0 && len(r.flights) == 0 && (len(r.pending) == 0 || r.stopped) {
+		r.startCollects(sendCtx)
+		if r.sending == 0 && r.collecting == 0 && len(r.flights) == 0 && len(r.toCollect) == 0 && (len(r.pending) == 0 || r.stopped) {
 			return
 		}
 		select {
@@ -197,6 +227,9 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		case o := <-r.done:
 			r.sending--
 			r.took(ctx, o)
+		case c := <-r.collected:
+			r.collecting--
+			r.read(ctx, c)
 		case <-ticker.C:
 			if len(r.flights) > 0 {
 				r.poll(ctx)
@@ -219,13 +252,28 @@ func (r *runner) stop(err error) {
 	}
 }
 
-// drain waits for the photos being sent, and records what they got.
+// drain waits for the photos being sent and the results being read, and
+// records what they got.
 func (r *runner) drain() {
 	r.stopped = true
-	for r.sending > 0 {
-		o := <-r.done
-		r.sending--
-		r.took(context.Background(), o)
+	for r.sending > 0 || r.collecting > 0 {
+		select {
+		case o := <-r.done:
+			r.sending--
+			r.took(context.Background(), o)
+		case c := <-r.collected:
+			r.collecting--
+			r.read(context.Background(), c)
+		}
+	}
+}
+
+func (r *runner) startCollects(ctx context.Context) {
+	for len(r.toCollect) > 0 && r.result.Err == nil && r.collecting < max(r.opts.Collecting, 1) {
+		job := r.toCollect[0]
+		r.toCollect = r.toCollect[1:]
+		r.collecting++
+		go func() { r.collected <- r.collect(ctx, job) }()
 	}
 }
 
@@ -491,6 +539,9 @@ func (r *runner) update(id string, analysis api.Analysis) {
 	}
 	if analysis.Final {
 		r.report(Event{Kind: Ended, Rel: f.rel, Entry: *entry})
+		if entry.Status == folder.StatusSucceeded {
+			r.toCollect = append(r.toCollect, collect{rel: f.rel, path: filepath.Join(r.record.Root(), filepath.FromSlash(f.rel)), analysis: id})
+		}
 	}
 }
 

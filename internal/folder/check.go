@@ -44,9 +44,20 @@ type Photo struct {
 
 // Left is a file that is not sent, and why.
 type Left struct {
-	Rel    string
+	Rel string
+	// Code names why, as the table's reason begins: the API's own code
+	// where the API would refuse the file the same way.
+	Code   string
 	Reason string
 }
+
+// The codes of a file that is not sent.
+const (
+	CodeTypeNotTaken = "image_type_not_allowed"
+	CodeTooLarge     = "image_too_large"
+	CodeEmpty        = "empty"
+	CodeUnreadable   = "unreadable"
+)
 
 // Check is a folder's files, as the workflow takes them.
 type Check struct {
@@ -95,7 +106,7 @@ func Scan(path string, takes Takes) (Check, error) {
 			return nil
 		}
 		if err != nil {
-			check.Left = append(check.Left, Left{Rel: rel, Reason: "could not be read: " + reasonOf(err)})
+			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
 			if entry != nil && entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -111,7 +122,7 @@ func Scan(path string, takes Takes) (Check, error) {
 		// lead back into this one.
 		info, err := os.Stat(file)
 		if err != nil {
-			check.Left = append(check.Left, Left{Rel: rel, Reason: "could not be read: " + reasonOf(err)})
+			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -129,7 +140,7 @@ func Scan(path string, takes Takes) (Check, error) {
 func (c *Check) take(rel, path string, info fs.FileInfo, takes Takes) {
 	kind, err := sniffFile(path)
 	if err != nil {
-		c.Left = append(c.Left, Left{Rel: rel, Reason: "could not be read: " + reasonOf(err)})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
 		return
 	}
 	named := imageExtensions[strings.ToLower(filepath.Ext(rel))]
@@ -137,7 +148,7 @@ func (c *Check) take(rel, path string, info fs.FileInfo, takes Takes) {
 	case kind == "" && !named:
 		c.Others++
 	case kind == "" && info.Size() == 0:
-		c.Left = append(c.Left, Left{Rel: rel, Reason: "empty"})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeEmpty, Reason: "empty"})
 	case kind == "" || !contains(takes.Types, kind):
 		what := "its content is no image the API knows, whatever its name"
 		if kind != "" {
@@ -146,9 +157,9 @@ func (c *Check) take(rel, path string, info fs.FileInfo, takes Takes) {
 				what += ", whatever its name"
 			}
 		}
-		c.Left = append(c.Left, Left{Rel: rel, Reason: fmt.Sprintf("%s; %s takes %s", what, takes.Workflow, typeNames(takes.Types))})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeTypeNotTaken, Reason: fmt.Sprintf("%s; %s takes %s", what, takes.Workflow, typeNames(takes.Types))})
 	case takes.MaxBytes > 0 && info.Size() > takes.MaxBytes:
-		c.Left = append(c.Left, Left{Rel: rel, Reason: fmt.Sprintf("%s; %s takes up to %s", Size(info.Size()), takes.Workflow, Size(takes.MaxBytes))})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeTooLarge, Reason: fmt.Sprintf("%s; %s takes up to %s", Size(info.Size()), takes.Workflow, Size(takes.MaxBytes))})
 	default:
 		c.Photos = append(c.Photos, Photo{Rel: rel, Path: path, Type: kind, Size: info.Size(), ModTime: info.ModTime()})
 	}

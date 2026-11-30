@@ -3,8 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,5 +467,157 @@ func TestTheRecordIsJSONOfTheRunnersShape(t *testing.T) {
 	}
 	if record.Version != 1 || entry["status"] != "cancelled" || entry["code"] != "no_markers" {
 		t.Fatalf("record = %+v", record)
+	}
+}
+
+// The ticket's done when: the folder of fixtures gives the expected
+// table, and its photos with their leaves drawn, the right way up.
+func TestTheFixturesGiveTheExpectedTable(t *testing.T) {
+	fixtures, err := filepath.Abs(filepath.Join("testdata", "fixtures"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes, err := os.ReadFile(filepath.Join("testdata", "fixtures.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := os.ReadFile(filepath.Join("testdata", "fixtures-expected.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBench(t)
+	if err := os.CopyFS(b.dir, os.DirFS(fixtures)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(outcomes, &b.api.outcomes); err != nil {
+		t.Fatal(err)
+	}
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK,
+		"plot 1/IMG_0001.jpg  measured: 2 leaves, 60.0 cm²",
+		"plot 2/IMG_0004.jpg  not measured: The photo does not show the calibration pad (no_markers)",
+		"plot 2/IMG_0005.jpg  measured, and no leaf was found",
+		"Done: 5 sent; 4 measured, 1 not measured.",
+		"The leaves are drawn on the photos in ",
+	)
+	lines := strings.Split(strings.TrimSpace(b.stdout.String()), "\n")
+	if last := lines[len(lines)-1]; !strings.HasSuffix(last, filepath.Join("Petiole", "results.csv")+": 3 photos measured, 4 leaves; 3 not measured: 1 image_type_not_allowed, 1 no_leaf, 1 no_markers.") {
+		t.Errorf("the last line is %q", last)
+	}
+	if got := b.table(); got != string(expected) {
+		t.Errorf("the table is\n%s\nnot\n%s", got, expected)
+	}
+
+	for rel, size := range map[string]image.Point{
+		"plot 1/IMG_0001.jpg":     {400, 300},
+		"plot 1/IMG_0002.jpg":     {300, 400},
+		"plot 2/IMG_0003.png.jpg": {320, 240},
+	} {
+		marked := b.marked(rel)
+		if marked.Bounds().Size() != size {
+			t.Errorf("marked/%s is %v, not %v", rel, marked.Bounds().Size(), size)
+		}
+	}
+	// The photo stored on its side is drawn on as it is shown: its leaf's
+	// left edge, at 0.2 of 300 pixels, is magenta; its lower half is not.
+	upright := b.marked("plot 1/IMG_0002.jpg")
+	if !magenta(upright.At(60, 120)) || magenta(upright.At(150, 330)) {
+		t.Errorf("the outline is not where the leaf is: %v at its edge, %v below it", upright.At(60, 120), upright.At(150, 330))
+	}
+	if _, err := os.Stat(filepath.Join(b.dir, "Petiole", "marked", "plot 2", "IMG_0005.jpg")); err == nil {
+		t.Error("a photo with no leaf was drawn")
+	}
+
+	// Again: nothing is sent or read, and the table is the same.
+	results := b.api.results
+	b.measureCode = b.measure(context.Background())
+	b.expect(ExitOK, "Nothing new to send.")
+	if b.api.results != results || b.table() != string(expected) {
+		t.Fatalf("a second run read %d results, and wrote\n%s", b.api.results-results, b.table())
+	}
+
+	// A marked photo deleted is drawn again from its result.
+	os.Remove(filepath.Join(b.dir, "Petiole", "marked", "plot 1", "IMG_0002.jpg"))
+	b.measureCode = b.measure(context.Background())
+	b.expect(ExitOK, "Reading the results of 1 photo measured before.", "[1/1]  plot 1/IMG_0002.jpg  measured: 1 leaf, 72.0 cm²")
+	b.marked("plot 1/IMG_0002.jpg")
+}
+
+// table is the folder's table, each analysis that is the record's for
+// its file written ANALYSIS.
+func (b *bench) table() string {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, "Petiole", "results.csv"))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	record := b.record()
+	for _, row := range rows[1:] {
+		if row[8] == "" {
+			continue
+		}
+		if entry := record.Photos[row[0]]; entry == nil || entry.Analysis != row[8] {
+			b.t.Errorf("%s is given analysis %s, and the record has %+v", row[0], row[8], entry)
+		}
+		row[8] = "ANALYSIS"
+	}
+	var out bytes.Buffer
+	writer := csv.NewWriter(&out)
+	writer.WriteAll(rows)
+
+	return out.String()
+}
+
+func (b *bench) marked(rel string) image.Image {
+	b.t.Helper()
+	file, err := os.Open(filepath.Join(b.dir, "Petiole", "marked", filepath.FromSlash(rel)))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer file.Close()
+	marked, err := jpeg.Decode(file)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+
+	return marked
+}
+
+func magenta(c color.Color) bool {
+	r, g, b, _ := c.RGBA()
+	return r>>8 > 200 && g>>8 < 110 && b>>8 > 110
+}
+
+// A result that cannot be read now is read by the next run; the photo is
+// not sent again.
+func TestAResultThatCannotBeReadIsReadByTheNextRun(t *testing.T) {
+	b := newBench(t)
+	b.photo("IMG_1.jpg", "")
+	b.api.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/result") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		b.api.serve(w, r)
+	})
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed, "IMG_1.jpg  measured; the result could not be read: 500", "The next run reads the 1 result not read now.",
+		"results.csv: 0 photos measured, 0 leaves; 1 not measured: 1 result_not_read.")
+
+	b.api.server.Config.Handler = http.HandlerFunc(b.api.serve)
+	posts := b.api.posts
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "Reading the results of 1 photo measured before.", "IMG_1.jpg  measured: 1 leaf, 10.0 cm²", "results.csv: 1 photo measured, 1 leaf.")
+	if b.api.posts != posts {
+		t.Fatal("the photo was sent again")
 	}
 }

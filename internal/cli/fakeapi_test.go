@@ -51,11 +51,30 @@ type fakeAPI struct {
 	noList bool
 	// withoutLeafArea lists calibration_v1 alone.
 	withoutLeafArea bool
+	// outcomes end the photos they name as they say, in place of their
+	// bytes; results counts the results read.
+	outcomes map[string]fakeOutcome
+	results  int
 }
+
+// fakeOutcome is how an analysis of a photo ends, and what it measured.
+type fakeOutcome struct {
+	Status  string            `json:"status"`
+	Code    string            `json:"code"`
+	Reason  string            `json:"reason"`
+	Objects []json.RawMessage `json:"objects"`
+}
+
+// aLeaf is the leaf of a photo with no outcome of its own: a square in
+// the middle of it, of 10 cm2.
+var aLeaf = json.RawMessage(`{"objectType":"leaf","objectTypeVersion":2,"objectId":"leaf_1","properties":{"area_cm2":10,"perimeter_cm":12.6,"confidence":0.9,` +
+	`"bbox":{"x":0.4,"y":0.4,"width":0.2,"height":0.2},"polygons":[[{"x":0.4,"y":0.4},{"x":0.6,"y":0.4},{"x":0.6,"y":0.6},{"x":0.4,"y":0.6}]]}}`)
 
 type fakeAnalysis struct {
 	id, file, ends string
 	status, code   string
+	reason         string
+	objects        []json.RawMessage
 	final          bool
 	left           int
 	createdAt      string
@@ -113,6 +132,28 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.list(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/analyses/") && strings.HasSuffix(r.URL.Path, "/result"):
+		analysis := f.analyses[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/analyses/"), "/result")]
+		if analysis == nil {
+			f.problem(w, http.StatusNotFound, "not_found", "No such result.")
+			return
+		}
+		f.results++
+		body := map[string]any{"id": analysis.id, "object": "analysis_result", "status": analysis.status, "code": nil, "reason": nil, "result": nil, "artifacts": nil}
+		if !analysis.final {
+			w.WriteHeader(http.StatusAccepted)
+			json.NewEncoder(w).Encode(body)
+			return
+		}
+		if analysis.code != "" {
+			body["code"], body["reason"] = analysis.code, analysis.reason
+		}
+		if analysis.status == "succeeded" {
+			body["result"] = map[string]any{"payloadKind": "object_list", "payloadVersion": 1, "jobId": analysis.id, "processorKey": "leaf_area",
+				"algorithmVersion": "1.0.0", "objectTypesRegistryVersion": 1, "objects": analysis.objects}
+			body["artifacts"] = map[string]any{}
+		}
+		json.NewEncoder(w).Encode(body)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/analyses/"):
 		analysis := f.analyses[strings.TrimPrefix(r.URL.Path, "/v1/analyses/")]
 		if analysis == nil {
@@ -179,11 +220,15 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 		left:      f.steps,
 		createdAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	switch {
+	switch outcome, ok := f.outcomes[metadata.File]; {
+	case ok:
+		analysis.ends, analysis.code, analysis.reason, analysis.objects = outcome.Status, outcome.Code, outcome.Reason, outcome.Objects
 	case bytes.Contains(data, []byte("cancel")):
-		analysis.ends, analysis.code = "cancelled", "no_markers"
+		analysis.ends, analysis.code, analysis.reason = "cancelled", "no_markers", "Why: no_markers."
 	case bytes.Contains(data, []byte("fail")):
-		analysis.ends, analysis.code = "failed", "model_unavailable"
+		analysis.ends, analysis.code, analysis.reason = "failed", "model_unavailable", "Why: model_unavailable."
+	default:
+		analysis.objects = []json.RawMessage{aLeaf}
 	}
 	f.analyses[analysis.id] = analysis
 	f.byKey[key] = fakeSent{id: analysis.id, fingerprint: fingerprint}
@@ -219,7 +264,7 @@ func (f *fakeAPI) view(a *fakeAnalysis) map[string]any {
 	if a.final {
 		view["finishedAt"] = a.createdAt
 		if a.code != "" {
-			view["code"], view["reason"] = a.code, "Why: "+a.code+"."
+			view["code"], view["reason"] = a.code, a.reason
 		}
 	}
 
