@@ -85,7 +85,7 @@ func TestWingetsManifestsAreYAMLOfTheWindowsArchives(t *testing.T) {
 		if err := yaml.Unmarshal([]byte(text), &manifest); err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, text)
 		}
-		if manifest["PackageIdentifier"] != "Petiole.Petiole" || manifest["PackageVersion"] != "1.2.3" || manifest["ManifestVersion"] != "1.6.0" {
+		if manifest["PackageIdentifier"] != "Petiole.Petiole" || manifest["PackageVersion"] != "1.2.3" || manifest["ManifestVersion"] != "1.28.0" {
 			t.Errorf("%s: %v", name, manifest)
 		}
 		types[manifest["ManifestType"].(string)] = manifest

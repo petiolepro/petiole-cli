@@ -104,7 +104,7 @@ const wingetID = "Petiole.Petiole"
 // pull request to microsoft/winget-pkgs at manifests/p/Petiole/Petiole/<version>/:
 // winget install Petiole.Petiole once it is merged.
 func Winget(version string, archives []Archive, date time.Time) map[string]string {
-	head := "# Written by tools/release for v" + version + ".\n# yaml-language-server: $schema=https://aka.ms/winget-manifest.%s.1.6.0.schema.json\n\n"
+	head := "# Written by tools/release for v" + version + ".\n# yaml-language-server: $schema=https://aka.ms/winget-manifest.%s.1.28.0.schema.json\n\n"
 	installer := func(arch, wingetArch string) string {
 		a := find(archives, "windows", arch)
 		return fmt.Sprintf("  - Architecture: %s\n    InstallerUrl: %s\n    InstallerSha256: %s\n", wingetArch, a.URL(version), strings.ToUpper(a.SHA256))
@@ -115,7 +115,7 @@ func Winget(version string, archives []Archive, date time.Time) map[string]strin
 PackageVersion: %s
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 `, wingetID, version),
 		wingetID + ".installer.yaml": fmt.Sprintf(head, "installer") + fmt.Sprintf(`PackageIdentifier: %s
 PackageVersion: %s
@@ -127,7 +127,7 @@ NestedInstallerFiles:
 ReleaseDate: %s
 Installers:
 %s%sManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 `, wingetID, version, date.Format("2006-01-02"), installer("amd64", "x64"), installer("arm64", "arm64")),
 		wingetID + ".locale.en-US.yaml": fmt.Sprintf(head, "defaultLocale") + fmt.Sprintf(`PackageIdentifier: %s
 PackageVersion: %s
@@ -145,7 +145,7 @@ Tags:
   - leaf-area
   - plants
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 `, wingetID, version, quoted(publisher), homepage, homepage, quoted(description)),
 	}
 }
