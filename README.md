@@ -54,7 +54,7 @@ In one line:
 
 ## Status
 
-The first release is 0.1.0: binaries for Windows, macOS and Linux, Homebrew and Scoop. `winget` is to come.
+The latest release is 0.2.0: binaries for Windows, macOS and Linux, Homebrew and Scoop. It adds `petiole help` for one command, `petiole help measure`, and `commands.json` in each release: the commands, their flags, the exit codes and the table's columns with their units, for a script or the docs to read. `winget` is to come: the package waits for its review.
 
 Every change is tested on Windows, macOS and Linux, the system's credential store included. The live view and the prompt for the key are the newest part on macOS and Windows: if the view does not look right in your terminal, `petiole measure --plain` gives plain lines, and `petiole login --with-key < key.txt` takes the key without the prompt. Either way, [tell us](#issues).
 
