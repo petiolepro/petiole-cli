@@ -1,0 +1,353 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/petiolepro/petiole-cli/internal/api"
+	"github.com/petiolepro/petiole-cli/internal/credentials"
+)
+
+const testKey = "ptl_live_AbCdEfGhIjKlMnOpQrStUvWxYz012345Q7hc"
+
+// memoryRing is a credential store in memory.
+type memoryRing struct{ secrets map[string]string }
+
+func (r *memoryRing) Get(service, account string) (string, error) {
+	secret, ok := r.secrets[service+"/"+account]
+	if !ok {
+		return "", keyring.ErrNotFound
+	}
+	return secret, nil
+}
+
+func (r *memoryRing) Set(service, account, secret string) error {
+	r.secrets[service+"/"+account] = secret
+	return nil
+}
+
+func (r *memoryRing) Delete(service, account string) error {
+	if _, ok := r.secrets[service+"/"+account]; !ok {
+		return keyring.ErrNotFound
+	}
+	delete(r.secrets, service+"/"+account)
+	return nil
+}
+
+// fixture is the command with an API of its own, a credential store in
+// memory and its output kept.
+type fixture struct {
+	t      *testing.T
+	server *httptest.Server
+	ring   *memoryRing
+	dir    string
+	env    map[string]string
+	stdin  string
+	typed  *string
+	stdout bytes.Buffer
+	stderr bytes.Buffer
+	// accepted is the one key the API takes; calls counts its requests.
+	accepted string
+	calls    int
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{t: t, ring: &memoryRing{secrets: map[string]string{}}, dir: t.TempDir(), env: map[string]string{}, accepted: testKey}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.calls++
+		if r.Header.Get("Authorization") != "Bearer "+f.accepted {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"type":"https://docs.petiole.pro/errors/authentication_required","title":"An API key is required.","status":401,"code":"authentication_required","requestId":"req_01"}`))
+			return
+		}
+		w.Write([]byte(`{"object":"list","data":[` +
+			`{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d"},` +
+			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d"}],"hasMore":false}`))
+	}))
+	t.Cleanup(f.server.Close)
+	f.env[EnvAPI] = f.server.URL
+
+	return f
+}
+
+func (f *fixture) run(args ...string) int {
+	f.t.Helper()
+	f.stdout.Reset()
+	f.stderr.Reset()
+	env := Env{
+		Stdin:   strings.NewReader(f.stdin),
+		Stdout:  &f.stdout,
+		Stderr:  &f.stderr,
+		Getenv:  func(name string) string { return f.env[name] },
+		Version: "1.2.3",
+		Store: func(account string) *credentials.Store {
+			return &credentials.Store{Account: account, Dir: f.dir, Ring: f.ring, Getenv: func(name string) string { return f.env[name] }}
+		},
+		Client: func(origin, key string) *api.Client {
+			return &api.Client{BaseURL: origin, Key: key, UserAgent: "petiole-cli/test", Sleep: func(time.Duration) {}}
+		},
+	}
+	if f.typed != nil {
+		env.ReadSecret = func(string) (string, error) { return *f.typed, nil }
+	}
+
+	return Run(context.Background(), args, env)
+}
+
+func (f *fixture) kept() string {
+	for _, secret := range f.ring.secrets {
+		return secret
+	}
+	return ""
+}
+
+func (f *fixture) output() string {
+	return f.stdout.String() + f.stderr.String()
+}
+
+func TestLoginChecksTheKeyKeepsItAndNeverShowsIt(t *testing.T) {
+	f := newFixture(t)
+	typed := "  " + testKey + "\n"
+	f.typed = &typed
+
+	code := f.run("login")
+
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, f.output())
+	}
+	if f.kept() != testKey || f.calls != 1 {
+		t.Fatalf("kept %q after %d calls", f.kept(), f.calls)
+	}
+	out := f.stdout.String()
+	for _, want := range []string{"Signed in with ptl_live_…Q7hc, kept in the system's credential store.", "This key may use 2 workflows:", "  leaf_area_v1", "  calibration_v1", KeysPage} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(f.output(), testKey) || strings.Contains(f.output(), "AbCdEf") {
+		t.Fatalf("the key is in the output:\n%s", f.output())
+	}
+}
+
+func TestLoginTakesTheKeyFromStandardInputInAScript(t *testing.T) {
+	f := newFixture(t)
+	f.stdin = testKey + "\n"
+
+	if code := f.run("login", "--with-key"); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, f.output())
+	}
+
+	if f.kept() != testKey {
+		t.Fatalf("kept %q", f.kept())
+	}
+	if strings.Contains(f.stdout.String(), "paste it here") {
+		t.Fatalf("a script was asked to paste:\n%s", f.stdout.String())
+	}
+}
+
+func TestLoginKeepsNothingOfAKeyTheAPIRefuses(t *testing.T) {
+	f := newFixture(t)
+	f.stdin = "ptl_live_revoked0000000000000000000000000000\n"
+
+	code := f.run("login", "--with-key")
+
+	if code != ExitFailed || f.kept() != "" {
+		t.Fatalf("exit %d, kept %q", code, f.kept())
+	}
+	for _, want := range []string{"The API did not accept the key: An API key is required. Make a new one at " + KeysPage, "Nothing was kept."} {
+		if !strings.Contains(f.stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.stderr.String())
+		}
+	}
+}
+
+func TestLoginSaysWhatAStagingKeyIs(t *testing.T) {
+	f := newFixture(t)
+	f.stdin = "ptl_test_000000000000000000000000000000000000\n"
+
+	if code := f.run("login", "--with-key"); code != ExitFailed {
+		t.Fatalf("exit %d", code)
+	}
+
+	if !strings.Contains(f.stderr.String(), "A ptl_test_ key is not production's") {
+		t.Fatalf("stderr:\n%s", f.stderr.String())
+	}
+}
+
+func TestLoginRefusesWhatIsNoKeyWithoutCallingTheAPI(t *testing.T) {
+	for name, input := range map[string]string{"nothing": "\n", "no input": "", "another secret": "sk-something\n", "two words": "ptl_live_a b\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.stdin = input
+
+			code := f.run("login", "--with-key")
+
+			if code != ExitFailed || f.calls != 0 || f.kept() != "" {
+				t.Fatalf("exit %d, %d calls, kept %q: %s", code, f.calls, f.kept(), f.output())
+			}
+		})
+	}
+}
+
+func TestStatusNamesTheKeyAndWhatItMayUse(t *testing.T) {
+	f := newFixture(t)
+	f.ring.secrets["petiole-cli/"+strings.TrimPrefix(f.server.URL, "http://")] = testKey
+
+	if code := f.run("status"); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, f.output())
+	}
+
+	out := f.stdout.String()
+	for _, want := range []string{"Key        ptl_live_…Q7hc, kept in the system's credential store", "API        " + f.server.URL, "Workflows  leaf_area_v1    Leaf area", "           calibration_v1  Calibration"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(f.output(), testKey) {
+		t.Fatal("the key is in the output")
+	}
+}
+
+func TestStatusAsJSON(t *testing.T) {
+	f := newFixture(t)
+	f.env[credentials.EnvKey] = testKey
+
+	if code := f.run("status", "--json"); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, f.output())
+	}
+
+	var got statusJSON
+	if err := json.Unmarshal(f.stdout.Bytes(), &got); err != nil {
+		t.Fatalf("%v:\n%s", err, f.stdout.String())
+	}
+	if !got.SignedIn || got.Key != "ptl_live_…Q7hc" || got.KeySource != "environment" || got.API != f.server.URL || len(got.Workflows) != 2 || got.Workflows[0] != (statusWorkflow{ID: "leaf_area_v1", Name: "Leaf area"}) {
+		t.Fatalf("status = %+v", got)
+	}
+}
+
+func TestStatusWithoutAKeySaysHowToSignIn(t *testing.T) {
+	f := newFixture(t)
+
+	code := f.run("status")
+
+	if code != ExitFailed || f.calls != 0 || !strings.Contains(f.stdout.String(), "Not signed in. Run `petiole login`") {
+		t.Fatalf("exit %d, %d calls:\n%s", code, f.calls, f.output())
+	}
+
+	f.run("status", "--json")
+	var got statusJSON
+	if err := json.Unmarshal(f.stdout.Bytes(), &got); err != nil || got.SignedIn || got.Workflows == nil {
+		t.Fatalf("%v: %+v\n%s", err, got, f.stdout.String())
+	}
+}
+
+func TestStatusWithAKeyThatWasRevokedSaysSo(t *testing.T) {
+	f := newFixture(t)
+	f.env[credentials.EnvKey] = "ptl_live_revoked0000000000000000000000000000"
+
+	code := f.run("status")
+
+	if code != ExitFailed || !strings.Contains(f.stderr.String(), "The API did not accept the key") || !strings.Contains(f.stderr.String(), "ptl_live_…0000 is from the PETIOLE_API_KEY variable") {
+		t.Fatalf("exit %d:\n%s", code, f.stderr.String())
+	}
+}
+
+func TestLogoutRemovesTheKeyAndSaysItStillWorks(t *testing.T) {
+	f := newFixture(t)
+	f.stdin = testKey + "\n"
+	f.run("login", "--with-key")
+
+	if code := f.run("logout"); code != ExitOK || f.kept() != "" {
+		t.Fatalf("exit %d, kept %q", code, f.kept())
+	}
+	if !strings.Contains(f.stdout.String(), "revoke it at "+KeysPage) {
+		t.Fatalf("output:\n%s", f.stdout.String())
+	}
+
+	if code := f.run("logout"); code != ExitOK || !strings.Contains(f.stdout.String(), "No key was kept") {
+		t.Fatalf("a second logout: exit %d\n%s", code, f.stdout.String())
+	}
+}
+
+func TestAKeyIsSentOverHTTPSOnlyButToThisComputer(t *testing.T) {
+	for address, allowed := range map[string]bool{
+		"https://api.petiole.pro":  true,
+		"http://127.0.0.1:4010":    true,
+		"http://localhost:4010/":   true,
+		"http://api.petiole.pro":   false,
+		"http://192.168.1.20:4010": false,
+		"ftp://api.petiole.pro":    false,
+		"not an address":           false,
+	} {
+		_, _, err := origin(Env{Getenv: func(string) string { return address }})
+		if (err == nil) != allowed {
+			t.Errorf("origin(%q) error = %v, allowed %v", address, err, allowed)
+		}
+	}
+	base, account, err := origin(Env{Getenv: func(string) string { return "" }})
+	if err != nil || base != api.DefaultBaseURL || account != "api.petiole.pro" {
+		t.Fatalf("the default origin = %q, %q, %v", base, account, err)
+	}
+}
+
+func TestMaskShowsTheKindAndTheLastFourAndNoMore(t *testing.T) {
+	for key, want := range map[string]string{
+		testKey:               "ptl_live_…Q7hc",
+		"ptl_test_0123456789": "ptl_test_…6789",
+		"ptl_live_short":      "ptl_live_…",
+		"whatever":            "…",
+		"":                    "…",
+	} {
+		if got := Mask(key); got != want {
+			t.Errorf("Mask(%q) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestExplain(t *testing.T) {
+	const origin = "https://api.petiole.pro"
+	for name, testCase := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no network": {errors.New("dial tcp: no route to host"), "Could not reach https://api.petiole.pro: dial tcp: no route to host"},
+		"rate limit": {&api.Error{Status: 429, Code: "rate_limited", RetryAfter: 12 * time.Second}, "Try again in 12s."},
+		"the edge":   {&api.Error{Status: 403, Title: "Forbidden"}, "answered 403 Forbidden, which is not the API's own answer"},
+		"the API":    {&api.Error{Status: 500, Code: "internal_error", Title: "Something went wrong.", RequestID: "req_9"}, "The API answered 500 internal_error: Something went wrong. If you contact us, quote req_9."},
+	} {
+		if got := explain(testCase.err, origin); !strings.Contains(got, testCase.want) {
+			t.Errorf("%s: %q lacks %q", name, got, testCase.want)
+		}
+	}
+}
+
+func TestTheCommandItself(t *testing.T) {
+	f := newFixture(t)
+
+	if code := f.run(); code != ExitOK || !strings.Contains(f.stdout.String(), "petiole login") {
+		t.Fatalf("no command: exit %d\n%s", code, f.output())
+	}
+	if code := f.run("version"); code != ExitOK || f.stdout.String() != "petiole 1.2.3\n" {
+		t.Fatalf("version: exit %d %q", code, f.stdout.String())
+	}
+	if code := f.run("measure"); code != ExitUsage || !strings.Contains(f.stderr.String(), `no command "measure"`) {
+		t.Fatalf("an unknown command: exit %d\n%s", code, f.output())
+	}
+	if code := f.run("status", "--yaml"); code != ExitUsage {
+		t.Fatalf("an unknown flag: exit %d", code)
+	}
+	if code := f.run("logout", "now"); code != ExitUsage || !strings.Contains(f.stderr.String(), `"now" is not expected`) {
+		t.Fatalf("an argument too many: exit %d\n%s", code, f.output())
+	}
+}
