@@ -25,4 +25,13 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      # The binary itself, with the system's own credential store: the
+      # Keychain on macOS, the Credential Manager on Windows. On Linux the
+      # session bus is taken away, so no Secret Service, and the key goes
+      # to the file, as on a server.
+      - name: Login, status and logout with the system's credential store
+        run: go test -count=1 -v -run TestLoginStatusLogoutWithTheSystemsCredentialStore ./cmd/petiole
+        env:
+          PETIOLE_TEST_SYSTEM_STORE: ${{ runner.os == 'Linux' && 'file' || 'keychain' }}
+          DBUS_SESSION_BUS_ADDRESS: ${{ runner.os == 'Linux' && 'unix:path=/nonexistent' || '' }}
       - run: go build ./cmd/petiole

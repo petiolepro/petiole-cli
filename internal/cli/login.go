@@ -25,6 +25,13 @@ func login(ctx context.Context, args []string, env Env) int {
 	switch {
 	case *withKey || env.ReadSecret == nil:
 		// A line of standard input, as `petiole login --with-key < key.txt`.
+		// Without --with-key a person may be waiting at a window that is no
+		// terminal to the command, such as Git Bash on Windows: ask, rather
+		// than wait in silence.
+		if !*withKey {
+			fmt.Fprintln(env.Stderr, "Make an API key at "+KeysPage+", paste it here and press Enter.")
+			fmt.Fprintln(env.Stderr, "It will show as you paste it: standard input is not a terminal here.")
+		}
 		line, err := bufio.NewReader(env.Stdin).ReadString('\n')
 		if err != nil && line == "" {
 			fmt.Fprintln(env.Stderr, "petiole login: no key on standard input. Make one at "+KeysPage+".")

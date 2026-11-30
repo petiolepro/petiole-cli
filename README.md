@@ -66,6 +66,7 @@ go build ./cmd/petiole
 - `internal/credentials` keeps the key.
 - `internal/cli` is the commands; everything they touch comes in through `cli.Env`, so they are tested without a terminal, a network or a keychain.
 - `PETIOLE_API_URL` points the command at a mock of the API on this computer (`http://127.0.0.1:<port>`). A key is sent over `https` only, or to this computer itself.
+- `cmd/petiole/main_test.go` runs the binary itself, `login`, `status` and `logout`, against such a mock and with the system's real credential store. It writes to that store, so it is skipped unless `PETIOLE_TEST_SYSTEM_STORE` names where the key should go: `PETIOLE_TEST_SYSTEM_STORE=keychain go test ./cmd/petiole`, or `=file` on a computer with no store. The key is kept under the mock's address, never production's, and removed at the end. The CI runs it on Windows, macOS and Linux.
 
 ## Licence
 

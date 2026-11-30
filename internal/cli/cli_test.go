@@ -151,8 +151,26 @@ func TestLoginTakesTheKeyFromStandardInputInAScript(t *testing.T) {
 	if f.kept() != testKey {
 		t.Fatalf("kept %q", f.kept())
 	}
-	if strings.Contains(f.stdout.String(), "paste it here") {
-		t.Fatalf("a script was asked to paste:\n%s", f.stdout.String())
+	if strings.Contains(f.output(), "paste it") {
+		t.Fatalf("a script was asked to paste:\n%s", f.output())
+	}
+}
+
+func TestLoginWithoutATerminalAsksForTheKeyRatherThanWaitInSilence(t *testing.T) {
+	f := newFixture(t)
+	f.stdin = testKey + "\n"
+
+	if code := f.run("login"); code != ExitOK || f.kept() != testKey {
+		t.Fatalf("exit %d, kept %q: %s", code, f.kept(), f.output())
+	}
+
+	for _, want := range []string{"Make an API key at " + KeysPage + ", paste it here and press Enter.", "It will show as you paste it"} {
+		if !strings.Contains(f.stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, f.stderr.String())
+		}
+	}
+	if strings.Contains(f.stdout.String(), "paste it") {
+		t.Fatalf("the question is on stdout:\n%s", f.stdout.String())
 	}
 }
 
