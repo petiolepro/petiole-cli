@@ -25,11 +25,14 @@ Checking /home/me/trial-2026-05 for leaf_area_v1, which takes JPEG and PNG up to
       2  other files, which are no images: left alone
       1  not sent:
           IMG_0001.HEIC  HEIC; leaf_area_v1 takes JPEG and PNG
-Today, UTC, this key has made 12 of the 500 analyses a day it may make (the platform's default), so 488 are left.
-Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.
+Today, UTC, this key has made 12 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 4,988 are left.
+Sending 100 photos in 1 batch of leaf_area_v1; the platform runs them, 10 at a time, whether this goes on or not.
+Batch bat_01KBH7Z9Q4C8M2N5P6R3S7T1VW made for 100 photos; putting them to its uploads.
+Batch bat_01KBH7Z9Q4C8M2N5P6R3S7T1VW started: the platform runs it whether this goes on or not.
 [  1/100]  plot 1/IMG_0003.jpg  measured: 2 leaves, 61.4 cm²
 [  2/100]  plot 1/IMG_0001.jpg  not measured: The photo does not show the calibration pad (no_markers)
 …
+Batch bat_01KBH7Z9Q4C8M2N5P6R3S7T1VW ended: 100 photos: 99 measured, 1 not measured.
 Done: 100 sent; 99 measured, 1 not measured.
 What was sent is recorded in /home/me/trial-2026-05/Petiole/sent.json, so the next run sends only what is new.
 The leaves are drawn on the photos in /home/me/trial-2026-05/Petiole/marked.
@@ -86,7 +89,7 @@ A key is made on the [Keys page](https://platform.petiole.pro/keys) of the platf
 ```
 petiole  leaf_area_v1 · /home/me/trial-2026-05
 100 photos to send · 1 not sent (f says why) · 2 other files
-Today, UTC: 12 of the 500 analyses a day made, 488 left
+Today, UTC: 12 analyses made, of the 5,000 batch photos a day, 4,988 left
 
 61 measured  1 not measured  8 under way  30 waiting   3:12 · 19 a minute
   ●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●-●◦◦◦○○○○○······························
@@ -102,7 +105,7 @@ Table  the last 4 rows of results.csv
   plot 2/IMG_0060.jpg     1      30.20         22.10       201.33
   plot 2/IMG_0062.jpg     1      30.20         22.10       201.33
   plot 2/IMG_0062.jpg     2      31.20         23.00       201.33
-Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.
+Sending 100 photos in 1 batch of leaf_area_v1; the platform runs them, 10 at a time, whether this goes on or not.
 q stop   f what was not measured   o open the folder of results
 ```
 

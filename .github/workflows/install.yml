@@ -1,0 +1,80 @@
+name: Install
+
+# A release installs in one line on a machine that has never had petiole,
+# and runs: Homebrew on macOS, Scoop on Windows, the archive and its
+# checksum on Linux. Run after each release, and by hand.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release, such as v0.1.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: brew install petiolepro/tap/petiole
+        run: brew install petiolepro/tap/petiole
+      - name: The version is the release's
+        run: |
+          petiole version
+          test "$(petiole version)" = "petiole ${VERSION#v}"
+        env:
+          VERSION: ${{ inputs.version }}
+      - name: petiole status runs, and says it is not signed in
+        run: |
+          set +e
+          out="$(petiole status 2>&1)"; code=$?
+          echo "$out"
+          test "$code" -eq 1 && echo "$out" | grep -q "Not signed in"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Scoop
+        shell: pwsh
+        run: |
+          iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
+          Add-Content $env:GITHUB_PATH "$env:USERPROFILE\scoop\shims"
+      - name: scoop install the release's manifest
+        shell: pwsh
+        run: scoop install "https://github.com/petiolepro/petiole-cli/releases/download/${{ inputs.version }}/petiole.json"
+      - name: The version is the release's, and petiole status runs
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $version = petiole version
+          $version
+          if ($version -ne "petiole $($env:VERSION.TrimStart('v'))") { exit 1 }
+          $out = petiole status 2>&1 | Out-String
+          $out
+          if ($LASTEXITCODE -ne 1 -or $out -notmatch "Not signed in") { exit 1 }
+          exit 0
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: The archive, checked against SHA256SUMS
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          base="https://github.com/petiolepro/petiole-cli/releases/download/$VERSION"
+          name="petiole_${VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSLO "$base/$name"
+          curl -fsSL "$base/SHA256SUMS" | grep " $name\$" | sha256sum -c -
+          tar -xzf "$name" petiole
+          ./petiole version
+          test "$(./petiole version)" = "petiole ${VERSION#v}"
+          set +e
+          ./petiole status; test $? -eq 1
