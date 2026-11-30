@@ -70,6 +70,9 @@ type fakeAPI struct {
 	// taken.
 	failPuts map[string]bool
 	puts     int
+	// holdPutsAt, when not 0, holds every PUT after that many unanswered
+	// until its client goes away, as an upload cut short is.
+	holdPutsAt int
 }
 
 // fakeBatch is a batch: its items, put to and then run, 10 at a time.
@@ -465,6 +468,14 @@ func (f *fakeAPI) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	item := b.items[index]
 	data, _ := io.ReadAll(r.Body)
+	// Held after its body is read: only then does the server notice the
+	// client going away.
+	if f.holdPutsAt > 0 && f.puts >= f.holdPutsAt {
+		f.mu.Unlock()
+		<-r.Context().Done()
+		f.mu.Lock()
+		return
+	}
 	if f.failPuts[item.CustomID] {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return

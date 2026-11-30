@@ -103,6 +103,9 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 func TestUploadsCutShortAreFinishedByTheNextRun(t *testing.T) {
 	b := newBench(t)
 	b.photos(40, "")
+	// The fake holds the 11th PUT and those after it until the run stops,
+	// so the run is cut short at 10 however fast the machine.
+	b.api.do(func(f *fakeAPI) { f.holdPutsAt = 10 })
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		b.waitUntil(func(f *fakeAPI) bool { return f.puts >= 10 })
@@ -115,11 +118,12 @@ func TestUploadsCutShortAreFinishedByTheNextRun(t *testing.T) {
 		t.Fatalf("exit %d, batches %v:\n%s", b.measureCode, b.api.batchStatuses(), b.output())
 	}
 	put := b.api.puts
+	b.api.do(func(f *fakeAPI) { f.holdPutsAt = 0 })
 
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitOK, "40  still under way from an earlier run", "Batch bat_00000000000000000000000001 started", "results.csv: 40 photos measured, 40 leaves.")
-	if len(b.api.batches) != 1 || b.api.puts != 40 || put >= 40 {
+	if len(b.api.batches) != 1 || b.api.puts != 40 || put != 10 {
 		t.Fatalf("%d batches, %d photos put (%d before)", len(b.api.batches), b.api.puts, put)
 	}
 }
