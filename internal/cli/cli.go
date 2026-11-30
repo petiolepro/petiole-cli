@@ -17,6 +17,7 @@ import (
 	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/credentials"
 	"github.com/petiolepro/petiole-cli/internal/run"
+	"github.com/petiolepro/petiole-cli/internal/tui"
 )
 
 const (
@@ -35,6 +36,9 @@ const (
 )
 
 const usage = `petiole measures plants in photos with the Petiole API.
+
+In a terminal, petiole alone checks the folder it is run in and shows
+what it would send; Enter sends it, and the run is followed live.
 
 Usage:
   petiole login      keep an API key on this computer
@@ -66,13 +70,18 @@ type Env struct {
 	// Run makes a measuring run's options; run.Defaults, with requests
 	// paced to the API's limit, when nil.
 	Run func(workflow string) run.Options
+	// Screen is the terminal of the live view; nil when the input or the
+	// output is no terminal, and the commands then say what they do in
+	// lines.
+	Screen tui.Screen
+	// Open opens a folder in the system's file manager; nil for none.
+	Open func(dir string) error
 }
 
 // Run runs the command of args and returns its exit code.
 func Run(ctx context.Context, args []string, env Env) int {
 	if len(args) == 0 {
-		fmt.Fprint(env.Stdout, usage)
-		return ExitOK
+		return alone(ctx, env)
 	}
 	switch args[0] {
 	case "login":
@@ -195,4 +204,30 @@ func writeJSON(w io.Writer, value any) {
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	encoder.Encode(value)
+}
+
+// alone is petiole with no command: in a terminal, with a key kept, the
+// live view of the folder it is run in, which sends nothing until Enter;
+// otherwise what petiole does.
+func alone(ctx context.Context, env Env) int {
+	if env.Screen == nil {
+		fmt.Fprint(env.Stdout, usage)
+		return ExitOK
+	}
+	if _, account, err := origin(env); err == nil {
+		if _, _, err := env.Store(account).Get(); errors.Is(err, credentials.ErrNoKey) {
+			fmt.Fprint(env.Stdout, usage)
+			return ExitOK
+		}
+	}
+	s, code := prepare(ctx, env, "petiole", ".", 0, DefaultDailyLimit)
+	if s == nil {
+		return code
+	}
+	if !s.hasFiles() {
+		fmt.Fprintf(env.Stdout, "No photo here to measure. Run petiole in a folder of photos, or `petiole help`.\n")
+		return ExitOK
+	}
+
+	return live(ctx, env, s, true)
 }

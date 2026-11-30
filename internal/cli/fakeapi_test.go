@@ -55,6 +55,9 @@ type fakeAPI struct {
 	// bytes; results counts the results read.
 	outcomes map[string]fakeOutcome
 	results  int
+	// pauseAfter, when not 0, pauses the analyses once that many have
+	// ended.
+	pauseAfter int
 }
 
 // fakeOutcome is how an analysis of a photo ends, and what it measured.
@@ -252,6 +255,9 @@ func (f *fakeAPI) read(a *fakeAnalysis) {
 	a.status = "running"
 	if a.left <= 0 {
 		a.status, a.final = a.ends, true
+		if f.pauseAfter > 0 && f.ended() >= f.pauseAfter {
+			f.paused = true
+		}
 	}
 }
 
@@ -294,6 +300,17 @@ func (f *fakeAPI) list(w http.ResponseWriter, r *http.Request) {
 		data = append(data, f.view(f.analyses[id]))
 	}
 	json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "hasMore": more})
+}
+
+func (f *fakeAPI) ended() int {
+	ended := 0
+	for _, a := range f.analyses {
+		if a.final {
+			ended++
+		}
+	}
+
+	return ended
 }
 
 func (f *fakeAPI) running() int {

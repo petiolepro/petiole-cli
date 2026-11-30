@@ -63,10 +63,17 @@ func TestAPhotoTheNetworkWillNotCarryIsTriedThenLeft(t *testing.T) {
 	server.Close()
 	record, plan := planOf(t, "a.jpg", "b.jpg")
 	var events []Event
+	sending := 0
 
-	result := Run(context.Background(), &api.Client{BaseURL: server.URL, Key: "k"}, record, plan, fastOptions(), func(event Event) { events = append(events, event) })
+	result := Run(context.Background(), &api.Client{BaseURL: server.URL, Key: "k"}, record, plan, fastOptions(), func(event Event) {
+		if event.Kind == Sending {
+			sending++
+			return
+		}
+		events = append(events, event)
+	})
 
-	if result.Sent != 0 || len(result.NotSent) != 2 || result.Err != nil || len(events) != 2 || events[0].Kind != NotSent {
+	if result.Sent != 0 || len(result.NotSent) != 2 || result.Err != nil || len(events) != 2 || events[0].Kind != NotSent || sending != 6 {
 		t.Fatalf("result = %+v, events %+v", result, events)
 	}
 	if len(record.Photos) != 0 {

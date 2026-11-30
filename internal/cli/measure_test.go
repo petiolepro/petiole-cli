@@ -31,6 +31,12 @@ type bench struct {
 	stderr bytes.Buffer
 	// measureCode is the last run's exit code.
 	measureCode int
+	// screen, when not nil, is the terminal of the live view.
+	screen *fakeScreen
+	// opened are the folders opened.
+	opened []string
+	// noKey: no key is kept.
+	noKey bool
 }
 
 func newBench(t *testing.T) *bench {
@@ -43,13 +49,19 @@ func newBench(t *testing.T) *bench {
 
 func (b *bench) measure(ctx context.Context, args ...string) int {
 	b.t.Helper()
+	return b.command(ctx, append([]string{"measure"}, args...)...)
+}
+
+// command runs petiole with args, in the bench's folder.
+func (b *bench) command(ctx context.Context, args ...string) int {
+	b.t.Helper()
 	b.stdout.Reset()
 	b.stderr.Reset()
 	getenv := func(name string) string {
-		switch name {
-		case EnvAPI:
+		switch {
+		case name == EnvAPI:
 			return b.api.server.URL
-		case credentials.EnvKey:
+		case name == credentials.EnvKey && !b.noKey:
 			return testKey
 		}
 		return ""
@@ -72,9 +84,16 @@ func (b *bench) measure(ctx context.Context, args ...string) int {
 			options.Lost = 10 * time.Second
 			return options
 		},
+		Open: func(dir string) error {
+			b.opened = append(b.opened, dir)
+			return nil
+		},
+	}
+	if b.screen != nil {
+		env.Screen = b.screen
 	}
 
-	return Run(ctx, append([]string{"measure"}, args...), env)
+	return Run(ctx, args, env)
 }
 
 func (b *bench) output() string {

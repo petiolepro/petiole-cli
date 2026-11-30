@@ -33,11 +33,13 @@ const (
 )
 
 // measure checks a folder's photos against what the workflow takes, then
-// sends each as an analysis and follows it to its end, recording what was
-// sent beside the photos so the next run sends only what is new.
+// sends each as an analysis and follows it to its end, writing the table
+// and the marked photos beside them. In a terminal it is the live view;
+// with --plain, or when the output is no terminal, a line a photo.
 func measure(ctx context.Context, args []string, env Env) int {
-	set := flags(env, "measure", "measure [--dry-run] [--limit n] [--daily-limit n] [folder or photo]")
+	set := flags(env, "measure", "measure [--dry-run] [--plain] [--limit n] [--daily-limit n] [folder or photo]")
 	dryRun := set.Bool("dry-run", false, "check the folder and say what would be sent, and send nothing")
+	plain := set.Bool("plain", false, "a line a photo, even in a terminal")
 	limit := set.Int("limit", 0, "send at most this many photos in this run")
 	dailyLimit := set.Int("daily-limit", DefaultDailyLimit, "the organisation's analyses a day, which a key cannot read")
 	paths, ok := parseWithArgs(env, set, args, 1)
@@ -52,37 +54,116 @@ func measure(ctx context.Context, args []string, env Env) int {
 	if len(paths) == 1 {
 		path = paths[0]
 	}
-	if _, err := os.Stat(path); err != nil {
-		fmt.Fprintf(env.Stderr, "petiole measure: no folder or photo at %s.\n", path)
-		return ExitUsage
+
+	s, code := prepare(ctx, env, "petiole measure", path, *limit, *dailyLimit)
+	if s == nil {
+		return code
+	}
+	if env.Screen != nil && !*plain && !*dryRun && s.hasFiles() {
+		return live(ctx, env, s, false)
+	}
+	s.printCheck()
+	if *dryRun {
+		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(sendWords(len(s.plan.Send), len(s.plan.Follow)), "Sending", "A run would send", 1))
+		return ExitOK
+	}
+	if !s.hasFiles() {
+		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", Workflow)
+		return ExitFailed
 	}
 
-	base, account, err := origin(env)
+	return s.plainRun(ctx)
+}
+
+// plainRun runs the session a line a photo.
+func (s *session) plainRun(ctx context.Context) int {
+	env := s.env
+	code := s.code()
+	var result run.Result
+	if s.work() == 0 {
+		fmt.Fprintln(env.Stdout, "Nothing new to send.")
+	} else {
+		if err := s.start(); err != nil {
+			fmt.Fprintln(env.Stderr, "petiole measure:", err)
+			return ExitFailed
+		}
+		s.printStart()
+		total := s.work()
+		count := 0
+		t := newTally()
+		result = s.execute(ctx, func(event run.Event) {
+			if words := t.take(event); words != "" {
+				count++
+				fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, event.Rel, words)
+			}
+		})
+		code = max(code, summarise(env, s.base, s.record, result, t.counts))
+	}
+
+	summary, err := s.finish(result)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole measure:", err)
-		return ExitUsage
+		return ExitFailed
+	}
+	printTable(env, summary)
+
+	return code
+}
+
+// session is a folder made ready to measure: the key's client, the check,
+// the record, and the plan, cut to the day's analyses and to --limit.
+type session struct {
+	env        Env
+	base       string
+	client     *api.Client
+	options    run.Options
+	takes      folder.Takes
+	check      folder.Check
+	record     *folder.Record
+	plan       folder.Plan
+	notSent    []folder.Left
+	held       []folder.Left
+	toSend     int
+	byLimit    int
+	byDay      int
+	used       int
+	usageErr   error
+	dailyLimit int
+	today      time.Time
+}
+
+// prepare does all that comes before the first photo is sent. What stops
+// it is said on stderr, under name, and the session is then nil.
+func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit int) (*session, int) {
+	if _, err := os.Stat(path); err != nil {
+		fmt.Fprintf(env.Stderr, "%s: no folder or photo at %s.\n", name, path)
+		return nil, ExitUsage
+	}
+	base, account, err := origin(env)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
+		return nil, ExitUsage
 	}
 	key, _, err := env.Store(account).Get()
 	if errors.Is(err, credentials.ErrNoKey) {
-		fmt.Fprintln(env.Stderr, "petiole measure: not signed in. Run `petiole login` with a key from "+KeysPage+".")
-		return ExitFailed
+		fmt.Fprintf(env.Stderr, "%s: not signed in. Run `petiole login` with a key from %s.\n", name, KeysPage)
+		return nil, ExitFailed
 	}
 	if err != nil {
-		fmt.Fprintln(env.Stderr, "petiole measure: the key kept on this computer could not be read:", err)
-		return ExitFailed
+		fmt.Fprintf(env.Stderr, "%s: the key kept on this computer could not be read: %v\n", name, err)
+		return nil, ExitFailed
 	}
-	client := env.Client(base, key)
-	options := run.Defaults(Workflow)
+	s := &session{env: env, base: base, client: env.Client(base, key), options: run.Defaults(Workflow), dailyLimit: dailyLimit}
 	if env.Run != nil {
-		options = env.Run(Workflow)
+		s.options = env.Run(Workflow)
 	} else {
-		client.Pace = &api.Pacer{Every: time.Minute / perMinute, Burst: 10}
+		s.client.Pace = &api.Pacer{Every: time.Minute / perMinute, Burst: 10}
 	}
 
-	workflows, err := client.Workflows(ctx)
+	workflows, err := s.client.Workflows(ctx)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, "petiole measure:", explain(err, base))
-		return ExitFailed
+		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
+		return nil, ExitFailed
 	}
 	var workflow *api.Workflow
 	var ids []string
@@ -93,138 +174,125 @@ func measure(ctx context.Context, args []string, env Env) int {
 		}
 	}
 	if workflow == nil {
-		fmt.Fprintf(env.Stderr, "petiole measure: this key may not use %s; it may use %s.\n", Workflow, orNothing(ids))
-		return ExitFailed
+		fmt.Fprintf(env.Stderr, "%s: this key may not use %s; it may use %s.\n", name, Workflow, orNothing(ids))
+		return nil, ExitFailed
 	}
-	takes := folder.Takes{Workflow: Workflow, Types: workflow.Inputs.MimeTypes, MaxBytes: workflow.Inputs.MaxSizeBytes}
+	s.takes = folder.Takes{Workflow: Workflow, Types: workflow.Inputs.MimeTypes, MaxBytes: workflow.Inputs.MaxSizeBytes}
 
 	where, _ := filepath.Abs(path)
-	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, Workflow, typeList(takes.Types), folder.Size(takes.MaxBytes))
-	check, err := folder.Scan(path, takes)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, "petiole measure: the folder could not be read:", err)
-		return ExitFailed
+	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, Workflow, typeList(s.takes.Types), folder.Size(s.takes.MaxBytes))
+	if s.check, err = folder.Scan(path, s.takes); err != nil {
+		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
+		return nil, ExitFailed
 	}
-	record, err := folder.LoadRecord(check.Root)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, "petiole measure:", err)
-		return ExitFailed
+	if s.record, err = folder.LoadRecord(s.check.Root); err != nil {
+		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
+		return nil, ExitFailed
 	}
-	if (record.API != "" && record.API != base) || (record.Workflow != "" && record.Workflow != Workflow) {
-		fmt.Fprintf(env.Stderr, "petiole measure: %s records analyses of %s at %s, and this run is of %s at %s. Move it away to start afresh.\n",
-			record.Path(), record.Workflow, record.API, Workflow, base)
-		return ExitFailed
+	if (s.record.API != "" && s.record.API != base) || (s.record.Workflow != "" && s.record.Workflow != Workflow) {
+		fmt.Fprintf(env.Stderr, "%s: %s records analyses of %s at %s, and this run is of %s at %s. Move it away to start afresh.\n",
+			name, s.record.Path(), s.record.Workflow, s.record.API, Workflow, base)
+		return nil, ExitFailed
 	}
-	plan := record.Plan(check)
+	s.plan = s.record.Plan(s.check)
 	if ctx.Err() != nil {
 		fmt.Fprintln(env.Stdout, "Stopped before anything was sent.")
-		return ExitFailed
+		return nil, ExitFailed
 	}
 
 	// The day's analyses, as far as the key can see them: its own.
-	today := time.Now().UTC()
-	used, usageErr := usedOn(ctx, client, today)
-	left := max(*dailyLimit-used, 0)
-
-	toSend := plan.Send
-	var held []folder.Left
-	heldByLimit, heldByDay := 0, 0
-	if *limit > 0 && len(toSend) > *limit {
-		heldByLimit = len(toSend) - *limit
-		for _, send := range toSend[*limit:] {
-			held = append(held, folder.Left{Rel: send.Rel, Code: folder.CodeNotSent, Reason: "waits for the next run, as --limit said"})
+	s.today = time.Now().UTC()
+	s.used, s.usageErr = usedOn(ctx, s.client, s.today)
+	left := max(dailyLimit-s.used, 0)
+	toSend := s.plan.Send
+	s.toSend = len(toSend)
+	if limit > 0 && len(toSend) > limit {
+		s.byLimit = len(toSend) - limit
+		for _, send := range toSend[limit:] {
+			s.held = append(s.held, folder.Left{Rel: send.Rel, Code: folder.CodeNotSent, Reason: "waits for the next run, as --limit said"})
 		}
-		toSend = toSend[:*limit]
+		toSend = toSend[:limit]
 	}
 	if len(toSend) > left {
-		heldByDay = len(toSend) - left
+		s.byDay = len(toSend) - left
 		for _, send := range toSend[left:] {
-			held = append(held, folder.Left{Rel: send.Rel, Code: codeDailyLimit, Reason: "waits for the next day's analyses, after midnight UTC"})
+			s.held = append(s.held, folder.Left{Rel: send.Rel, Code: codeDailyLimit, Reason: "waits for the next day's analyses, after midnight UTC"})
 		}
 		toSend = toSend[:left]
 	}
-	plan.Send = toSend
+	s.plan.Send = toSend
+	s.notSent = append(append([]folder.Left{}, s.check.Left...), s.plan.Unread...)
 
-	notSent := append(append([]folder.Left{}, check.Left...), plan.Unread...)
-	printCheck(env, check, plan, notSent, heldByLimit+heldByDay+len(toSend))
-	switch {
-	case usageErr != nil:
-		fmt.Fprintf(env.Stdout, "This key's analyses of today could not be read (%s); counting none.\n", explain(usageErr, base))
-	default:
-		fmt.Fprintf(env.Stdout, "Today, UTC, this key has made %d of the %d analyses a day it may make%s, so %d are left.\n",
-			used, *dailyLimit, defaultNote(*dailyLimit), left)
-	}
-	if heldByLimit > 0 {
-		fmt.Fprintf(env.Stdout, "%d %s for the next run, as --limit says.\n", heldByLimit, plural(heldByLimit, "photo waits", "photos wait"))
-	}
-	if heldByDay > 0 {
-		fmt.Fprintf(env.Stdout, "%d %s for a run after midnight UTC, in %s: the day's analyses are used up.%s\n",
-			heldByDay, plural(heldByDay, "photo waits", "photos wait"), untilMidnight(today), raiseNote(*dailyLimit))
-	}
+	return s, ExitOK
+}
 
-	if *dryRun {
-		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(sendWords(len(toSend), len(plan.Follow)), "Sending", "A run would send", 1))
-		return ExitOK
-	}
-	if len(check.Photos) == 0 && len(check.Left) == 0 {
-		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", Workflow)
+// hasFiles says the folder has a photo, or an image it would not send.
+func (s *session) hasFiles() bool {
+	return len(s.check.Photos) > 0 || len(s.check.Left) > 0
+}
+
+// work counts the photos the run sends, follows, or reads the result of.
+func (s *session) work() int {
+	return len(s.plan.Send) + len(s.plan.Follow) + len(s.plan.Collect)
+}
+
+// code is the exit code before the run: a photo held for the next day
+// is one not measured.
+func (s *session) code() int {
+	if s.byDay > 0 {
 		return ExitFailed
 	}
+	return ExitOK
+}
 
-	code := ExitOK
-	if heldByDay > 0 {
-		code = ExitFailed
+// printCheck says the check, and the day's analyses.
+func (s *session) printCheck() {
+	env := s.env
+	printCheck(env, s.check, s.plan, s.notSent, s.toSend)
+	switch {
+	case s.usageErr != nil:
+		fmt.Fprintf(env.Stdout, "This key's analyses of today could not be read (%s); counting none.\n", explain(s.usageErr, s.base))
+	default:
+		fmt.Fprintf(env.Stdout, "Today, UTC, this key has made %d of the %d analyses a day it may make%s, so %d are left.\n",
+			s.used, s.dailyLimit, defaultNote(s.dailyLimit), max(s.dailyLimit-s.used, 0))
 	}
-	var result run.Result
-	if len(toSend)+len(plan.Follow)+len(plan.Collect) == 0 {
-		fmt.Fprintln(env.Stdout, "Nothing new to send.")
-	} else {
-		record.API, record.Workflow = base, Workflow
-		if err := record.Save(); err != nil {
-			fmt.Fprintf(env.Stderr, "petiole measure: what is sent could not be recorded in %s: %v\n", filepath.Dir(record.Path()), reasonOf(err))
-			return ExitFailed
-		}
-		if len(toSend)+len(plan.Follow) > 0 {
-			fmt.Fprintf(env.Stdout, "%s, up to %d at a time.\n", sendWords(len(toSend), len(plan.Follow)), options.AtOnce)
-		}
-		if len(plan.Collect) > 0 {
-			fmt.Fprintf(env.Stdout, "Reading the results of %d %s measured before.\n", len(plan.Collect), plural(len(plan.Collect), "photo", "photos"))
-		}
-
-		total := len(toSend) + len(plan.Follow) + len(plan.Collect)
-		count := 0
-		counts := map[string]int{}
-		line := func(rel, what string) {
-			count++
-			fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, rel, what)
-		}
-		result = run.Run(ctx, client, record, plan, options, func(event run.Event) {
-			switch event.Kind {
-			case run.Ended:
-				// A measured photo has its line once its result is read.
-				if event.Entry.Status != folder.StatusSucceeded {
-					counts[event.Entry.Status]++
-					line(event.Rel, endWords(event.Entry))
-				}
-			case run.Measured:
-				counts[folder.StatusSucceeded]++
-				if event.Reason != "" && !event.Entry.ResultGone {
-					counts["unread"]++
-				}
-				line(event.Rel, measuredWords(event))
-			case run.Refused:
-				counts[folder.StatusRefused]++
-				line(event.Rel, "refused by the API: "+codeAndReason(event.Entry.Code, event.Entry.Reason))
-			case run.NotSent:
-				counts["notSent"]++
-				line(event.Rel, "not sent: "+event.Reason)
-			}
-		})
-		code = max(code, summarise(env, base, record, result, counts))
+	if s.byLimit > 0 {
+		fmt.Fprintf(env.Stdout, "%d %s for the next run, as --limit says.\n", s.byLimit, plural(s.byLimit, "photo waits", "photos wait"))
 	}
+	if s.byDay > 0 {
+		fmt.Fprintf(env.Stdout, "%d %s for a run after midnight UTC, in %s: the day's analyses are used up.%s\n",
+			s.byDay, plural(s.byDay, "photo waits", "photos wait"), untilMidnight(s.today), raiseNote(s.dailyLimit))
+	}
+}
 
-	// The table, whole, of every photo of the folder as it stands.
-	why := append(append(notSent, result.NotSent...), held...)
+// printStart says what the run is about to do.
+func (s *session) printStart() {
+	if n := len(s.plan.Send) + len(s.plan.Follow); n > 0 {
+		fmt.Fprintf(s.env.Stdout, "%s, up to %d at a time.\n", sendWords(len(s.plan.Send), len(s.plan.Follow)), s.options.AtOnce)
+	}
+	if n := len(s.plan.Collect); n > 0 {
+		fmt.Fprintf(s.env.Stdout, "Reading the results of %d %s measured before.\n", n, plural(n, "photo", "photos"))
+	}
+}
+
+// start writes the record before the first photo is sent, so a folder
+// that cannot take it is found before anything is.
+func (s *session) start() error {
+	s.record.API, s.record.Workflow = s.base, Workflow
+	if err := s.record.Save(); err != nil {
+		return fmt.Errorf("what is sent could not be recorded in %s: %v", filepath.Dir(s.record.Path()), reasonOf(err))
+	}
+	return nil
+}
+
+func (s *session) execute(ctx context.Context, report func(run.Event)) run.Result {
+	return run.Run(ctx, s.client, s.record, s.plan, s.options, report)
+}
+
+// finish writes the table, whole, of every photo of the folder as it
+// stands after the run.
+func (s *session) finish(result run.Result) (folder.Summary, error) {
+	why := append(append(append([]folder.Left{}, s.notSent...), result.NotSent...), s.held...)
 	for _, rel := range result.Unsent {
 		if result.Quota != nil {
 			why = append(why, folder.Left{Rel: rel, Code: "quota_exceeded", Reason: "the day's analyses were used up; run petiole measure again after midnight UTC"})
@@ -232,17 +300,54 @@ func measure(ctx context.Context, args []string, env Env) int {
 			why = append(why, folder.Left{Rel: rel, Code: folder.CodeNotSent, Reason: "the run stopped before it was sent; run petiole measure again"})
 		}
 	}
-	summary, err := folder.WriteTable(check, record, why)
+	summary, err := folder.WriteTable(s.check, s.record, why)
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "petiole measure: the table could not be written to %s: %v\n", summary.Path, reasonOf(err))
-		return ExitFailed
+		return summary, fmt.Errorf("the table could not be written to %s: %v", summary.Path, reasonOf(err))
 	}
+	return summary, nil
+}
+
+func printTable(env Env, summary folder.Summary) {
 	if summary.Marked > 0 {
 		fmt.Fprintf(env.Stdout, "The leaves are drawn on the photos in %s.\n", filepath.Join(filepath.Dir(summary.Path), "marked"))
 	}
 	fmt.Fprintln(env.Stdout, tableWords(summary))
+}
 
-	return code
+// tally counts a run's photos by how they ended, and says each in words.
+type tally struct {
+	counts map[string]int
+}
+
+func newTally() *tally {
+	return &tally{counts: map[string]int{}}
+}
+
+// take counts an event and says its photo's line; "" for an event that
+// has none.
+func (t *tally) take(event run.Event) string {
+	switch event.Kind {
+	case run.Ended:
+		// A measured photo has its line once its result is read.
+		if event.Entry.Status != folder.StatusSucceeded {
+			t.counts[event.Entry.Status]++
+			return endWords(event.Entry)
+		}
+	case run.Measured:
+		t.counts[folder.StatusSucceeded]++
+		if event.Reason != "" && !event.Entry.ResultGone {
+			t.counts["unread"]++
+		}
+		return measuredWords(event)
+	case run.Refused:
+		t.counts[folder.StatusRefused]++
+		return "refused by the API: " + codeAndReason(event.Entry.Code, event.Entry.Reason)
+	case run.NotSent:
+		t.counts["notSent"]++
+		return "not sent: " + event.Reason
+	}
+
+	return ""
 }
 
 // codeDailyLimit: a photo that waits for the next day's analyses.

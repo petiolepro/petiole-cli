@@ -40,11 +40,21 @@ type Analysis struct {
 	Final bool `json:"final"`
 	// Code says why it was cancelled, a domain outcome such as a photo
 	// without the pad, or why it failed.
-	Code       string `json:"code"`
-	Reason     string `json:"reason"`
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+	// Step is the step running, or the last that ran; nil before the
+	// first.
+	Step       *Step  `json:"step"`
 	QueuedAt   string `json:"queuedAt"`
 	StartedAt  string `json:"startedAt"`
 	FinishedAt string `json:"finishedAt"`
+}
+
+// Step is where an analysis is in its workflow: step 4 of 11.
+type Step struct {
+	Index int    `json:"index"`
+	Count int    `json:"count"`
+	Name  string `json:"name"`
 }
 
 // analysisList is one page of GET /v1/analyses.

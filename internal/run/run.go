@@ -53,8 +53,10 @@ func Defaults(workflow string) Options {
 type Kind int
 
 const (
+	// Sending: the photo is being sent.
+	Sending Kind = iota
 	// Sent: the API accepted the photo as an analysis.
-	Sent Kind = iota
+	Sent
 	// Ended: its analysis ended; Entry.Status says how.
 	Ended
 	// Refused: the API would not take the photo, and would not take it
@@ -65,6 +67,8 @@ const (
 	// Measured: a measured photo's result was read and its leaves drawn,
 	// with Entry.Leaves; or, with Reason, it could not be.
 	Measured
+	// Changed: its analysis moved on, to Entry.Status and Step.
+	Changed
 )
 
 // Event is a photo's change, as it happens.
@@ -75,6 +79,8 @@ type Event struct {
 	// Reason says why a photo was not sent, or why its result was not
 	// read.
 	Reason string
+	// Step is where a running analysis is: "step 2 of 5".
+	Step string
 }
 
 // Result is how a run ended.
@@ -108,6 +114,8 @@ type flight struct {
 	recent bool
 	since  time.Time
 	asked  time.Time
+	// step is the step last reported.
+	step string
 }
 
 // collect is a measured photo whose result is to be read.
@@ -283,6 +291,7 @@ func (r *runner) startSends(ctx context.Context) {
 		send := r.pending[0]
 		r.pending = r.pending[1:]
 		r.sending++
+		r.report(Event{Kind: Sending, Rel: send.Rel})
 		go func() { r.done <- r.send(ctx, send) }()
 	}
 }
@@ -534,8 +543,16 @@ func (r *runner) update(id string, analysis api.Analysis) {
 		entry.Reason = analysis.Reason
 		delete(r.flights, id)
 	}
+	step := ""
+	if analysis.Step != nil && analysis.Step.Count > 0 {
+		step = fmt.Sprintf("step %d of %d", analysis.Step.Index, analysis.Step.Count)
+	}
 	if changed || analysis.Final {
 		r.save()
+	}
+	if !analysis.Final && (changed || step != f.step) {
+		f.step = step
+		r.report(Event{Kind: Changed, Rel: f.rel, Entry: *entry, Step: step})
 	}
 	if analysis.Final {
 		r.report(Event{Kind: Ended, Rel: f.rel, Entry: *entry})

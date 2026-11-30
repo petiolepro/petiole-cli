@@ -50,9 +50,10 @@ One binary, for Windows, macOS and Linux.
 
 | Command | What it does |
 | --- | --- |
+| `petiole` | In a terminal, in a folder of photos: the live view. It checks the folder and shows what it would send; Enter sends it, and the run is followed as it goes. Outside a terminal, or before `petiole login`, it says what petiole does. |
 | `petiole login` | Asks for an API key, checks it with one call to the API, and keeps it on this computer. A key the API does not accept is not kept. |
 | `petiole login --with-key` | The same, reading the key from standard input: `petiole login --with-key < key.txt`. |
-| `petiole measure [folder or photo]` | Measures the photos of the folder it is run in, or of the one given, and of the folders inside it; or one photo. `--dry-run` checks and sends nothing; `--limit n` sends at most n; `--daily-limit n` is your organisation's analyses a day, if it is not 500. |
+| `petiole measure [folder or photo]` | Measures the photos of the folder it is run in, or of the one given, and of the folders inside it; or one photo. In a terminal it is the live view, which starts at once and leaves at the end; `--plain`, or an output that is no terminal, gives a line a photo. `--dry-run` checks and sends nothing; `--limit n` sends at most n; `--daily-limit n` is your organisation's analyses a day, if it is not 500. |
 | `petiole status` | Says which key is kept and which workflows it may use. `--json` for a script. |
 | `petiole logout` | Removes the key from this computer. |
 | `petiole version` | Prints the version. |
@@ -70,6 +71,39 @@ A key is made on the [Keys page](https://platform.petiole.pro/keys) of the platf
 - **Signing out is not revoking.** `petiole logout` removes the key from this computer. To end a key, revoke it on the Keys page.
 
 `petiole status` cannot say which organisation a key belongs to: the API does not tell a key that yet.
+
+## The live view
+
+`petiole` alone, in a terminal, in a folder of photos:
+
+```
+petiole  leaf_area_v1 · /home/me/trial-2026-05
+100 photos to send · 1 not sent (f says why) · 2 other files
+Today, UTC: 12 of the 500 analyses a day made, 488 left
+
+61 measured  1 not measured  8 under way  30 waiting   3:12 · 19 a minute
+  ●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●-●◦◦◦○○○○○······························
+● measured  - not measured  × failed  ○ under way  · waiting
+
+Photos
+  ◦ plot 2/IMG_0063.jpg  running: step 3 of 5 (0:14)
+  ○ plot 2/IMG_0066.jpg  queued (0:06)
+  ● plot 2/IMG_0062.jpg  measured: 2 leaves, 61.4 cm²
+  - plot 2/IMG_0061.jpg  not measured: The photo does not show the calibration pad (no_markers)
+Table  the last 4 rows of results.csv
+  file                 leaf   area cm²  perimeter cm  scale px/cm
+  plot 2/IMG_0060.jpg     1      30.20         22.10       201.33
+  plot 2/IMG_0062.jpg     1      30.20         22.10       201.33
+  plot 2/IMG_0062.jpg     2      31.20         23.00       201.33
+Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.
+q stop   f what was not measured   o open the folder of results
+```
+
+- **The check first.** Nothing is sent until Enter; q leaves without sending.
+- **The run as it goes.** A mark a photo, in the folder's order, so a run of hundreds is seen whole; the totals and the pace; a line a photo under way, then the latest to end; and the table's rows as they arrive. A folder too large for a mark each has a bar instead. The view always fits the terminal, whatever its size.
+- **Keys.** `q` stops the run: what was measured is kept, written to the table, and the analyses sent go on running on the platform for the next run to follow; `q` again, once the run is done, leaves. `f` shows what was not measured, and why. `o` opens the folder of results.
+- **After.** Once the terminal is given back, the run is said in plain lines, as `petiole measure --plain` says it, so it stays in the terminal's history.
+- `NO_COLOR` leaves out the colours. A terminal that is `TERM=dumb`, or whose input or output is redirected, gets the plain lines.
 
 ## Measuring a folder
 
@@ -94,6 +128,7 @@ go build ./cmd/petiole
 - `internal/credentials` keeps the key.
 - `internal/folder` is a folder of photos: the check of its files, the record of what was sent, the plan of what to send now, the table and the marked photos. It decodes, turns, shrinks and draws on the photos with the standard library alone.
 - `internal/run` sends the photos, follows their analyses to the end and reads their results, writing each change to the record.
+- `internal/tui` is the live view: a model drawn as lines of text for a given size, tested without a terminal, and `Terminal`, which draws it on a real one with escape sequences over `golang.org/x/term` (and, on Windows, the console's own mode). No library of terminal interfaces is used.
 - `internal/cli/testdata/fixtures` is a folder of six files, with the results the fake API gives them (`fixtures.json`) and the table they must give (`fixtures-expected.csv`), worked out by hand.
 - `internal/cli` is the commands; everything they touch comes in through `cli.Env`, so they are tested without a terminal, a network or a keychain.
 - `PETIOLE_API_URL` points the command at a mock of the API on this computer (`http://127.0.0.1:<port>`). A key is sent over `https` only, or to this computer itself.

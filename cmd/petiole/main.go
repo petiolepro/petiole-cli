@@ -14,6 +14,7 @@ import (
 	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/cli"
 	"github.com/petiolepro/petiole-cli/internal/credentials"
+	"github.com/petiolepro/petiole-cli/internal/tui"
 )
 
 // version is set by a release's build; a build from source reads its
@@ -52,6 +53,11 @@ func main() {
 				UserAgent: fmt.Sprintf("petiole-cli/%s (%s; %s)", release, runtime.GOOS, runtime.GOARCH),
 			}
 		},
+		Open: cli.OpenFolder,
+	}
+	// The live view takes a terminal that both reads keys and shows it.
+	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("TERM") != "dumb" {
+		env.Screen = tui.NewTerminal(os.Stdin, os.Stdout)
 	}
 	if input := int(os.Stdin.Fd()); term.IsTerminal(input) {
 		env.ReadSecret = func(prompt string) (string, error) {

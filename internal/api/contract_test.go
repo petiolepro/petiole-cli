@@ -244,6 +244,7 @@ func TestTheAnalysesAreReadByTheSpecsOperations(t *testing.T) {
 
 	operation(t, s, "get", "/v1/analyses/{id}", []parameter{{"id", "path"}}, "200", "AnalysisDetail")
 	fields(t, s, "AnalysisDetail", Analysis{})
+	fields(t, s, "Step", Step{})
 }
 
 func TestUsageIsTheSpecsOperation(t *testing.T) {
