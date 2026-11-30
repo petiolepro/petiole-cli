@@ -82,6 +82,7 @@ func (b *bench) command(ctx context.Context, args ...string) int {
 			options.Poll = 2 * time.Millisecond
 			options.Lag = 20 * time.Millisecond
 			options.Lost = 10 * time.Second
+			options.ItemScan = 5 * time.Millisecond
 			return options
 		},
 		Open: func(dir string) error {
@@ -142,46 +143,56 @@ func (b *bench) expect(code int, want ...string) {
 }
 
 // The ticket's done when: a folder of 100 photos runs to its end, and a
-// second run with five photos added sends five.
+// second run with five photos added sends five; in batches, and, as an
+// API without them takes them, alone.
 func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
-	b := newBench(t)
-	for i := range 100 {
-		b.photo(fmt.Sprintf("plot %d/IMG_%04d.jpg", i%4+1, i), "")
-	}
+	for _, alone := range []bool{false, true} {
+		t.Run(map[bool]string{false: "in batches", true: "alone"}[alone], func(t *testing.T) {
+			b := newBench(t)
+			b.api.noBatches = alone
+			for i := range 100 {
+				b.photo(fmt.Sprintf("plot %d/IMG_%04d.jpg", i%4+1, i), "")
+			}
+			sending := "Sending 100 photos in 1 batch of leaf_area_v1; the platform runs them, 10 at a time, whether this goes on or not."
+			if alone {
+				sending = "Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time."
+			}
 
-	b.measureCode = b.measure(context.Background())
+			b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "100  photos to send", "Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.", "[100/100]", "Done: 100 sent; 100 measured.")
-	if made := b.api.madeFor(); len(made) != 100 {
-		t.Fatalf("%d photos were made analyses of", len(made))
-	}
-	if b.api.maxRunning > 8 {
-		t.Fatalf("%d analyses ran at once", b.api.maxRunning)
-	}
-	record := b.record()
-	if len(record.Photos) != 100 || record.Photos["plot 1/IMG_0000.jpg"].Status != folder.StatusSucceeded || record.API != b.api.server.URL || record.Workflow != Workflow {
-		t.Fatalf("the record holds %d photos: %+v", len(record.Photos), record.Photos["plot 1/IMG_0000.jpg"])
-	}
+			b.expect(ExitOK, "100  photos to send", sending, "[100/100]", "Done: 100 sent; 100 measured.")
+			if made := b.api.madeFor(); len(made) != 100 {
+				t.Fatalf("%d photos were made analyses of", len(made))
+			}
+			if alone && b.api.maxRunning > 8 {
+				t.Fatalf("%d analyses ran at once", b.api.maxRunning)
+			}
+			record := b.record()
+			if len(record.Photos) != 100 || record.Photos["plot 1/IMG_0000.jpg"].Status != folder.StatusSucceeded || record.API != b.api.server.URL || record.Workflow != Workflow {
+				t.Fatalf("the record holds %d photos: %+v", len(record.Photos), record.Photos["plot 1/IMG_0000.jpg"])
+			}
 
-	for i := 100; i < 105; i++ {
-		b.photo(fmt.Sprintf("plot 5/IMG_%04d.jpg", i), "")
-	}
-	posts := b.api.posts
+			for i := 100; i < 105; i++ {
+				b.photo(fmt.Sprintf("plot 5/IMG_%04d.jpg", i), "")
+			}
+			before := len(b.api.madeFor())
 
-	b.measureCode = b.measure(context.Background())
+			b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "5  photos to send", "100  measured before", "Done: 5 sent; 5 measured.")
-	if sent := b.api.posts - posts; sent != 5 {
-		t.Fatalf("the second run sent %d photos", sent)
-	}
-	for file, count := range b.api.madeFor() {
-		if count != 1 {
-			t.Errorf("%s was made %d analyses of", file, count)
-		}
-	}
+			b.expect(ExitOK, "5  photos to send", "100  measured before", "Done: 5 sent; 5 measured.")
+			if sent := len(b.api.madeFor()) - before; sent != 5 {
+				t.Fatalf("the second run sent %d photos", sent)
+			}
+			for file, count := range b.api.madeFor() {
+				if count != 1 {
+					t.Errorf("%s was made %d analyses of", file, count)
+				}
+			}
 
-	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "105  measured before", "Nothing new to send.")
+			b.measureCode = b.measure(context.Background())
+			b.expect(ExitOK, "105  measured before", "Nothing new to send.")
+		})
+	}
 }
 
 func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
@@ -212,8 +223,8 @@ func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
 		"notes.jpg      its content is no image the API knows, whatever its name; leaf_area_v1 takes JPEG and PNG",
 		"empty.png      empty",
 		"2  other files, which are no images: left alone",
-		"Today, UTC, this key has made 0 of the 500 analyses a day it may make (the platform's default), so 500 are left.",
-		"Nothing was sent (--dry-run). A run would send 2 photos as analyses of leaf_area_v1.",
+		"Today, UTC, this key has made 0 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 5,000 are left.",
+		"Nothing was sent (--dry-run). A run would send 2 photos in 1 batch of leaf_area_v1.",
 	)
 	if b.api.posts != 0 {
 		t.Fatalf("a dry run sent %d photos", b.api.posts)
@@ -225,6 +236,8 @@ func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
 
 func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	b.photo("measured.jpg", "")
 	b.photo("changed.jpg", "")
 	b.photo("no-pad.jpg", "cancel")
@@ -256,6 +269,8 @@ func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
 
 func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	for i := range 10 {
 		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
 	}
@@ -279,6 +294,8 @@ func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
 
 func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	for i := range 10 {
 		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
 	}
@@ -300,6 +317,8 @@ func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
 
 func TestTheCapOnAnalysesAtOnceIsWaitedOut(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	for i := range 6 {
 		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
 	}
@@ -318,6 +337,8 @@ func TestTheCapOnAnalysesAtOnceIsWaitedOut(t *testing.T) {
 // follows them and sends none of them again.
 func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	for i := range 12 {
 		b.photo(fmt.Sprintf("IMG_%02d.jpg", i), "")
 	}
@@ -348,8 +369,8 @@ func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.paused = false })
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "4  photos to send", "8  still running from an earlier run: followed, not sent again",
-		"Sending 4 photos as analyses of leaf_area_v1, and following 8 of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
+	b.expect(ExitOK, "4  photos to send", "8  still under way from an earlier run: followed, not sent again",
+		"Sending 4 photos as analyses of leaf_area_v1, and following 8 analyses of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
 	for file, count := range b.api.madeFor() {
 		if count != 1 {
 			t.Errorf("%s was made %d analyses of", file, count)
@@ -361,6 +382,8 @@ func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 // by its id.
 func TestTheStatusesAreReadOneByOneWithoutTheList(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	for i := range 3 {
 		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
 	}
@@ -462,6 +485,8 @@ func TestMeasureSaysWhatIsWrongBeforeSendingAnything(t *testing.T) {
 
 func TestTheRecordIsJSONOfTheRunnersShape(t *testing.T) {
 	b := newBench(t)
+	// Photos sent alone, as an API without batches takes them.
+	b.api.noBatches = true
 	b.photo("IMG_1.jpg", "cancel")
 
 	b.measureCode = b.measure(context.Background())

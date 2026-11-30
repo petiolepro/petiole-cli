@@ -32,6 +32,11 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
 	}
+	for _, batch := range s.plan.Batches {
+		for _, send := range batch.Photos {
+			model.Set(send.Rel, tui.Queued, "in batch "+batch.ID)
+		}
+	}
 	for _, collect := range s.plan.Collect {
 		model.Set(collect.Rel, tui.Waiting, "measured before; its result is to be read")
 	}
@@ -73,7 +78,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 			return
 		}
 		executed = true
-		model.SetPhase(tui.Going, sendWords(len(s.plan.Send), len(s.plan.Follow))+fmt.Sprintf(", up to %d at a time.", s.options.AtOnce))
+		model.SetPhase(tui.Going, s.startWords()+s.paceWords())
 		go func() {
 			results <- s.execute(runCtx, func(event run.Event) { show(model, t, event) })
 		}()
@@ -153,13 +158,21 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 
 // show puts a run's event on the view, and counts it.
 func show(model *tui.Model, t *tally, event run.Event) {
+	if words := batchLine(event); words != "" {
+		model.Say(words)
+		return
+	}
 	words := t.take(event)
 	rel := event.Rel
 	switch event.Kind {
 	case run.Sending:
 		model.Set(rel, tui.Sending, "")
 	case run.Sent:
-		model.Set(rel, tui.Queued, "")
+		detail := ""
+		if event.Entry.Batch != "" {
+			detail = "uploaded to its batch"
+		}
+		model.Set(rel, tui.Queued, detail)
 	case run.Changed:
 		state := tui.Queued
 		if event.Entry.Status == "started" || event.Entry.Status == "running" {
@@ -172,6 +185,9 @@ func show(model *tui.Model, t *tally, event run.Event) {
 			model.Set(rel, tui.Reading, "")
 		case folder.StatusCancelled:
 			model.Set(rel, tui.NotMeasured, codeAndReason(event.Entry.Code, event.Entry.Reason))
+			model.Problem(rel, words)
+		case folder.StatusSkipped:
+			model.Set(rel, tui.NotSent, strings.TrimPrefix(words, "not run"))
 			model.Problem(rel, words)
 		default:
 			model.Set(rel, tui.Failed, codeAndReason(event.Entry.Code, event.Entry.Reason))
@@ -220,6 +236,11 @@ func (s *session) rels() []string {
 	for _, follow := range s.plan.Follow {
 		rels = append(rels, follow.Rel)
 	}
+	for _, batch := range s.plan.Batches {
+		for _, send := range batch.Photos {
+			rels = append(rels, send.Rel)
+		}
+	}
 	for _, collect := range s.plan.Collect {
 		rels = append(rels, collect.Rel)
 	}
@@ -237,7 +258,8 @@ func (s *session) checkSummary() []string {
 	add(s.toSend, plural(s.toSend, "photo", "photos")+" to send")
 	add(s.plan.Measured, "measured before")
 	add(s.plan.NotMeasured, "not measured before")
-	add(len(s.plan.Follow), "still running from before")
+	add(s.following(), "still under way from before")
+	add(s.plan.Stopped, "not run by a batch's stop (--again)")
 	add(len(s.notSent), "not sent (f says why)")
 	add(s.check.Others, plural(s.check.Others, "other file", "other files"))
 	if len(parts) == 0 {
@@ -246,6 +268,9 @@ func (s *session) checkSummary() []string {
 	lines := []string{strings.Join(parts, " · ")}
 
 	today := fmt.Sprintf("Today, UTC: %d of the %d analyses a day made, %d left", s.used, s.dailyLimit, max(s.dailyLimit-s.used, 0))
+	if s.batches {
+		today = fmt.Sprintf("Today, UTC: %d analyses made, of the %s batch photos a day, %s left", s.used, thousands(s.dailyLimit), thousands(max(s.dailyLimit-s.used, 0)))
+	}
 	if s.usageErr != nil {
 		today = "Today's analyses could not be read; counting none"
 	}
@@ -263,8 +288,8 @@ func (s *session) readyWords() string {
 	if s.work() == 0 {
 		return "Nothing new to send. Enter writes the table again."
 	}
-	words := strings.Replace(sendWords(len(s.plan.Send), len(s.plan.Follow)), "Sending", "Enter sends", 1)
-	if len(s.plan.Send)+len(s.plan.Follow) == 0 {
+	words := strings.Replace(s.startWords(), "Sending", "Enter sends", 1)
+	if len(s.plan.Send)+s.following() == 0 {
 		words = fmt.Sprintf("Enter reads the results of %d %s measured before", len(s.plan.Collect), plural(len(s.plan.Collect), "photo", "photos"))
 	}
 	return strings.Replace(words, "Following", "Enter follows", 1) + "."

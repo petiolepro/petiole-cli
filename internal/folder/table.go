@@ -24,6 +24,7 @@ const (
 	CodeNoLeaf        = "no_leaf"
 	CodeResultUnread  = "result_not_read"
 	CodeResultGone    = "result_gone"
+	CodeNotStarted    = "not_started"
 	statusMeasured    = "measured"
 	statusNotMeasured = "not_measured"
 )
@@ -106,6 +107,23 @@ func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
 			}
 		case StatusCancelled, StatusRefused:
 			notMeasured(photo.Rel, orCode(entry.Code, entry.Status), entry.Reason, entry.Analysis)
+		case StatusSkipped:
+			reason := "the photo was not run, and cost nothing; the next run sends it again"
+			switch entry.Code {
+			case CodeBatchStopped:
+				reason = "the batch stopped, as more than half of its first photos could not be measured"
+				if batch := record.Batches[entry.Batch]; batch != nil && batch.Reason != "" {
+					reason += " (" + batch.Reason + ")"
+				}
+				reason += "; petiole measure --again sends it"
+			case CodePhotoMissing:
+				reason = "the photo did not reach the batch; the next run sends it again"
+			case CodeBatchCancelled:
+				reason = "the batch was cancelled; the next run sends it again"
+			}
+			notMeasured(photo.Rel, orCode(entry.Code, StatusSkipped), reason, entry.Analysis)
+		case StatusUploading, StatusUploaded:
+			notMeasured(photo.Rel, CodeNotStarted, "put in a batch that has not started: run petiole measure again", entry.Analysis)
 		case StatusFailed:
 			reason := entry.Reason
 			if entry.Code != "" {

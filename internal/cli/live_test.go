@@ -115,7 +115,7 @@ func TestARunOf100IsFollowedLiveFromStartToEnd(t *testing.T) {
 
 	go func() { exit <- b.command(context.Background()) }()
 
-	b.screen.waitFor("Enter sends 101 photos as analyses of leaf_area_v1.")
+	b.screen.waitFor("Enter sends 101 photos in 1 batch of leaf_area_v1.")
 	time.Sleep(50 * time.Millisecond)
 	if b.api.madeFor() != nil && len(b.api.madeFor()) != 0 {
 		t.Fatal("a photo was sent before Enter")

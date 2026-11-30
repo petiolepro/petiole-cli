@@ -4,9 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"text/tabwriter"
+	"time"
 
+	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/credentials"
+	"github.com/petiolepro/petiole-cli/internal/folder"
+	"github.com/petiolepro/petiole-cli/internal/run"
 )
 
 // statusJSON is `petiole status --json`.
@@ -16,6 +24,34 @@ type statusJSON struct {
 	KeySource string           `json:"keySource,omitempty"`
 	API       string           `json:"api"`
 	Workflows []statusWorkflow `json:"workflows"`
+	// Folder is the folder's runs, when it has a record.
+	Folder *statusFolder `json:"folder,omitempty"`
+}
+
+// statusFolder is a folder's photos by where they stand, and its batches.
+type statusFolder struct {
+	Path    string        `json:"path"`
+	Photos  statusPhotos  `json:"photos"`
+	Batches []statusBatch `json:"batches"`
+}
+
+type statusPhotos struct {
+	Sent        int `json:"sent"`
+	Measured    int `json:"measured"`
+	NotMeasured int `json:"notMeasured"`
+	UnderWay    int `json:"underWay"`
+	Failed      int `json:"failed"`
+}
+
+type statusBatch struct {
+	ID     string             `json:"id"`
+	Status string             `json:"status"`
+	Items  int                `json:"items"`
+	Counts folder.BatchCounts `json:"counts"`
+	Code   string             `json:"code,omitempty"`
+	Reason string             `json:"reason,omitempty"`
+	Made   string             `json:"createdAt,omitempty"`
+	Ended  string             `json:"endedAt,omitempty"`
 }
 
 type statusWorkflow struct {
@@ -23,12 +59,19 @@ type statusWorkflow struct {
 	Name string `json:"name"`
 }
 
-// status says which key is kept and, by asking the API, what it may use.
+// status says which key is kept and, by asking the API, what it may use;
+// and, in a folder that was measured, where its photos and its batches
+// stand.
 func status(ctx context.Context, args []string, env Env) int {
-	set := flags(env, "status", "status [--json]")
+	set := flags(env, "status", "status [--json] [folder]")
 	asJSON := set.Bool("json", false, "print JSON, for a script")
-	if !parse(env, set, args) {
+	paths, ok := parseWithArgs(env, set, args, 1)
+	if !ok {
 		return ExitUsage
+	}
+	dir, given := ".", len(paths) == 1
+	if given {
+		dir = paths[0]
 	}
 	base, account, err := origin(env)
 	if err != nil {
@@ -50,15 +93,26 @@ func status(ctx context.Context, args []string, env Env) int {
 		return ExitFailed
 	}
 
-	workflows, err := env.Client(base, key).Workflows(ctx)
+	client := env.Client(base, key)
+	workflows, err := client.Workflows(ctx)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "petiole status: %s is %s.\n", Mask(key), source.Words())
 		fmt.Fprintln(env.Stderr, explain(err, base))
 		return ExitFailed
 	}
 
+	where, err := folderStatus(ctx, client, dir)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "petiole status:", err)
+		return ExitFailed
+	}
+	if where == nil && given {
+		fmt.Fprintf(env.Stderr, "petiole status: nothing was measured in %s: it has no %s.\n", dir, filepath.Join(folder.Out, folder.RecordName))
+		return ExitFailed
+	}
+
 	if *asJSON {
-		out := statusJSON{SignedIn: true, Key: Mask(key), KeySource: string(source), API: base, Workflows: []statusWorkflow{}}
+		out := statusJSON{SignedIn: true, Key: Mask(key), KeySource: string(source), API: base, Workflows: []statusWorkflow{}, Folder: where}
 		for _, workflow := range workflows {
 			out.Workflows = append(out.Workflows, statusWorkflow{ID: workflow.ID, Name: workflow.Name})
 		}
@@ -79,7 +133,106 @@ func status(ctx context.Context, args []string, env Env) int {
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\n", label, workflow.ID, workflow.Name)
 	}
+	if where != nil {
+		printFolder(table, where)
+	}
 	table.Flush()
 
 	return ExitOK
+}
+
+// shownBatches bounds the batches status lists, the newest first.
+const shownBatches = 10
+
+// folderStatus is the folder's photos and batches as its record has them,
+// each batch that has not ended read again from the API; nil when the
+// folder has no record.
+func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusFolder, error) {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(folder.RecordPath(root)); err != nil {
+		return nil, nil
+	}
+	record, err := folder.LoadRecord(root)
+	if err != nil {
+		return nil, err
+	}
+	out := &statusFolder{Path: root, Batches: []statusBatch{}}
+	for _, entry := range record.Photos {
+		if entry.Analysis == "" && entry.Batch == "" {
+			continue
+		}
+		out.Photos.Sent++
+		switch {
+		case entry.Status == folder.StatusSucceeded:
+			out.Photos.Measured++
+		case entry.Status == folder.StatusCancelled || entry.Status == folder.StatusRefused || (entry.Status == folder.StatusSkipped && entry.Code == folder.CodeBatchStopped):
+			out.Photos.NotMeasured++
+		case entry.Running():
+			out.Photos.UnderWay++
+		default:
+			out.Photos.Failed++
+		}
+	}
+	ids := make([]string, 0, len(record.Batches))
+	for id := range record.Batches {
+		ids = append(ids, id)
+	}
+	// Ids are ULIDs: the newest sort last.
+	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
+	for i, id := range ids {
+		b := *record.Batches[id]
+		if i < shownBatches && !b.Final() {
+			if live, err := client.Batch(ctx, id); err == nil {
+				b = *run.BatchRecordOf(live, b.Items)
+			}
+		}
+		out.Batches = append(out.Batches, statusBatch{ID: id, Status: b.Status, Items: b.Items, Counts: b.Counts, Code: b.Code, Reason: b.Reason, Made: b.CreatedAt, Ended: b.EndedAt})
+	}
+
+	return out, nil
+}
+
+func printFolder(table *tabwriter.Writer, where *statusFolder) {
+	p := where.Photos
+	var parts []string
+	for _, part := range []struct {
+		n     int
+		words string
+	}{{p.Measured, "measured"}, {p.NotMeasured, "not measured"}, {p.UnderWay, "under way"}, {p.Failed, "failed or not run, for the next run to send"}} {
+		if part.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", part.n, part.words))
+		}
+	}
+	fmt.Fprintf(table, "Folder\t%s: %d %s sent; %s\n", where.Path, p.Sent, plural(p.Sent, "photo", "photos"), strings.Join(parts, ", "))
+	for i, b := range where.Batches {
+		if i == shownBatches {
+			fmt.Fprintf(table, "\tand %d older\n", len(where.Batches)-shownBatches)
+			break
+		}
+		label := ""
+		if i == 0 {
+			label = plural(len(where.Batches), "Batch", "Batches")
+		}
+		when := "made " + utcTime(b.Made)
+		if b.Ended != "" {
+			when = "ended " + utcTime(b.Ended)
+		}
+		words := run.BatchWords(folder.BatchRecord{Items: b.Items, Counts: b.Counts})
+		if b.Code != "" {
+			words += "; stopped: " + codeAndReason(b.Code, b.Reason)
+		}
+		fmt.Fprintf(table, "%s\t%s  %s  %s  %s\n", label, b.ID, b.Status, words, when)
+	}
+}
+
+// utcTime writes an RFC 3339 time as a person reads it, in UTC.
+func utcTime(value string) string {
+	at, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return value
+	}
+	return at.UTC().Format("2006-01-02 15:04 UTC")
 }

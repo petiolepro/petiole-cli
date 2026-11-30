@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"sort"
 	"time"
 )
 
@@ -26,6 +27,14 @@ type Follow struct {
 	Analysis string
 }
 
+// FollowBatch is a batch of an earlier run that has not ended, or whose
+// photos' outcomes are still to be read: with its photos, it is followed,
+// or, if it was not started, its uploads are finished and it is started.
+type FollowBatch struct {
+	ID     string
+	Photos []Send
+}
+
 // Collect is a photo measured by an earlier run whose result is still to
 // be read.
 type Collect struct {
@@ -38,6 +47,7 @@ type Collect struct {
 type Plan struct {
 	Send    []Send
 	Follow  []Follow
+	Batches []FollowBatch
 	Collect []Collect
 	// Measured counts the photos measured before, and NotMeasured those
 	// whose analysis ended without a measurement, or that the API
@@ -45,17 +55,24 @@ type Plan struct {
 	// again.
 	Measured    int
 	NotMeasured int
+	// Stopped counts the photos a batch's stop kept from running, which
+	// are sent again only when asked.
+	Stopped int
 	// Unread are the photos that could not be read to be told apart from
 	// what was sent.
 	Unread []Left
 }
 
-// Plan sorts the check's photos by the record: the new, the changed and
-// those whose analysis failed are sent; the ones still running are
-// followed; the rest are left as they are. A photo is read whole to be
-// told apart, unless its size and time match what was sent.
-func (r *Record) Plan(check Check) Plan {
+// Plan sorts the check's photos by the record: the new, the changed,
+// those whose analysis failed and those a batch skipped are sent; the
+// ones still running, alone or in a batch, are followed; the rest are
+// left as they are. A photo a batch's stop kept from running is sent
+// again only with again. A photo is read whole to be told apart, unless
+// its size and time match what was sent.
+func (r *Record) Plan(check Check, again bool) Plan {
 	var plan Plan
+	batches := map[string]*FollowBatch{}
+	var order []string
 	for _, photo := range check.Photos {
 		entry := r.Photos[photo.Rel]
 		modTime := photo.ModTime.UTC().Format(time.RFC3339Nano)
@@ -81,6 +98,23 @@ func (r *Record) Plan(check Check) Plan {
 			case entry.Status == StatusCancelled || entry.Status == StatusRefused:
 				plan.NotMeasured++
 				continue
+			case entry.Status == StatusSkipped && entry.Code == CodeBatchStopped && !again:
+				plan.Stopped++
+				continue
+			case entry.Running() && entry.Batch != "":
+				// A batch not started within a day has expired: its photos
+				// are sent again.
+				if batch := r.Batches[entry.Batch]; batch == nil || batch.Status == "expired" {
+					break
+				}
+				follow := batches[entry.Batch]
+				if follow == nil {
+					follow = &FollowBatch{ID: entry.Batch}
+					batches[entry.Batch] = follow
+					order = append(order, entry.Batch)
+				}
+				follow.Photos = append(follow.Photos, Send{Photo: photo, SHA256: digest, Attempt: entry.Attempt})
+				continue
 			case entry.Running():
 				plan.Follow = append(plan.Follow, Follow{Rel: photo.Rel, Analysis: entry.Analysis})
 				continue
@@ -92,6 +126,10 @@ func (r *Record) Plan(check Check) Plan {
 			send.Again = entry.Analysis != "" || entry.Status != ""
 		}
 		plan.Send = append(plan.Send, send)
+	}
+	sort.Strings(order)
+	for _, id := range order {
+		plan.Batches = append(plan.Batches, *batches[id])
 	}
 
 	return plan

@@ -220,7 +220,7 @@ func alone(ctx context.Context, env Env) int {
 			return ExitOK
 		}
 	}
-	s, code := prepare(ctx, env, "petiole", ".", 0, DefaultDailyLimit)
+	s, code := prepare(ctx, env, "petiole", ".", 0, 0, false)
 	if s == nil {
 		return code
 	}

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // fakeAPI is the API's analyses as far as the command uses them: it takes
@@ -58,6 +59,37 @@ type fakeAPI struct {
 	// pauseAfter, when not 0, pauses the analyses once that many have
 	// ended.
 	pauseAfter int
+	// noBatches answers batches with 404, as an API without them.
+	noBatches bool
+	batches   map[string]*fakeBatch
+	batchKeys map[string]string
+	// batchQuota is the batch photos the organisation may start today.
+	batchQuota   int
+	batchStarted int
+	// failPuts are the files whose PUT always fails; puts counts the PUTs
+	// taken.
+	failPuts map[string]bool
+	puts     int
+}
+
+// fakeBatch is a batch: its items, put to and then run, 10 at a time.
+type fakeBatch struct {
+	id, status, code, reason string
+	createdAt, endedAt       string
+	items                    []*fakeItem
+}
+
+type fakeItem struct {
+	CustomID    string `json:"customId"`
+	ContentType string `json:"contentType"`
+	SizeBytes   int    `json:"sizeBytes"`
+	Metadata    struct {
+		File string `json:"file"`
+	} `json:"metadata"`
+	data     []byte
+	analysis *fakeAnalysis
+	status   string
+	code     string
 }
 
 // fakeOutcome is how an analysis of a photo ends, and what it measured.
@@ -78,9 +110,11 @@ type fakeAnalysis struct {
 	status, code   string
 	reason         string
 	objects        []json.RawMessage
-	final          bool
-	left           int
-	createdAt      string
+	// batch is the batch it runs in; "" for one sent alone.
+	batch     string
+	final     bool
+	left      int
+	createdAt string
 }
 
 type fakeSent struct {
@@ -88,7 +122,8 @@ type fakeSent struct {
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
-	f := &fakeAPI{t: t, key: testKey, analyses: map[string]*fakeAnalysis{}, byKey: map[string]fakeSent{}, cap: 10, quota: 500, steps: 2}
+	f := &fakeAPI{t: t, key: testKey, analyses: map[string]*fakeAnalysis{}, byKey: map[string]fakeSent{}, cap: 10, quota: 500, steps: 2,
+		batches: map[string]*fakeBatch{}, batchKeys: map[string]string{}, batchQuota: 5000}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 
@@ -107,6 +142,23 @@ func (f *fakeAPI) problem(w http.ResponseWriter, status int, code, detail string
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/upload/") {
+		f.upload(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/batches") {
+		if f.noBatches {
+			f.problem(w, http.StatusNotFound, "not_found", "No batches here.")
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+f.key {
+			f.problem(w, http.StatusUnauthorized, "invalid_api_key", "The key is not one of ours.")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		f.batch(w, r)
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer "+f.key {
 		f.problem(w, http.StatusUnauthorized, "invalid_api_key", "The key is not one of ours.")
 		return
@@ -302,6 +354,265 @@ func (f *fakeAPI) list(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "hasMore": more})
 }
 
+// batch answers the batches' operations.
+func (f *fakeAPI) batch(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/batches"), "/")
+	id, what := "", ""
+	if len(parts) > 1 {
+		id = parts[1]
+	}
+	if len(parts) > 2 {
+		what = parts[2]
+	}
+	b := f.batches[id]
+	switch {
+	case r.Method == http.MethodGet && id == "":
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []any{}, "hasMore": false})
+	case r.Method == http.MethodPost && id == "":
+		f.makeBatch(w, r)
+	case b == nil:
+		f.problem(w, http.StatusNotFound, "not_found", "No such batch.")
+	case r.Method == http.MethodGet && what == "":
+		f.runBatch(b)
+		json.NewEncoder(w).Encode(f.batchView(b))
+	case r.Method == http.MethodGet && what == "uploads" && b.status != "uploading":
+		f.problem(w, http.StatusConflict, "batch_not_uploading", "The batch has started: its photos are taken.")
+	case r.Method == http.MethodGet && what == "uploads":
+		data := []any{}
+		for i, item := range b.items {
+			data = append(data, map[string]any{"customId": item.CustomID, "uploadId": fmt.Sprintf("upl_%026d", i), "url": fmt.Sprintf("%s/upload/%s/%d", f.server.URL, b.id, i),
+				"headers": map[string]string{"Content-Type": item.ContentType}, "expiresAt": "2026-12-01T00:00:00Z", "received": item.data != nil})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "hasMore": false})
+	case r.Method == http.MethodPost && what == "start":
+		f.startBatch(w, b)
+	case r.Method == http.MethodGet && what == "items":
+		data := []any{}
+		for i, item := range b.items {
+			view := map[string]any{"customId": item.CustomID, "analysisId": fmt.Sprintf("ana_9%025d", i), "status": item.status, "code": nil, "metadata": item.Metadata}
+			if item.analysis != nil {
+				view["analysisId"], view["status"] = item.analysis.id, item.analysis.status
+				if item.analysis.final && item.analysis.code != "" {
+					view["code"] = item.analysis.code
+				}
+			} else if item.code != "" {
+				view["code"] = item.code
+			}
+			data = append(data, view)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "hasMore": false})
+	default:
+		f.problem(w, http.StatusNotFound, "not_found", "No such operation.")
+	}
+}
+
+func (f *fakeAPI) makeBatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Workflow string      `json:"workflow"`
+		Items    []*fakeItem `json:"items"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Workflow != Workflow || len(body.Items) == 0 || len(body.Items) > 1000 {
+		f.problem(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("a batch is a workflow and 1 to 1000 items: %v", err))
+		return
+	}
+	seen := map[string]bool{}
+	for _, item := range body.Items {
+		if n := utf8.RuneCountInString(item.CustomID); n == 0 || n > 128 || seen[item.CustomID] {
+			f.problem(w, http.StatusBadRequest, "invalid_request", "a customId is 1 to 128 characters, unique in the batch: "+item.CustomID)
+			return
+		}
+		seen[item.CustomID] = true
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if id, ok := f.batchKeys[key]; ok && key != "" {
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(f.batchView(f.batches[id]))
+		return
+	}
+	open := 0
+	for _, b := range f.batches {
+		if b.status != "ended" && b.status != "cancelled" {
+			open++
+		}
+	}
+	if open >= 5 {
+		f.problem(w, http.StatusTooManyRequests, "concurrency_limit_exceeded", "The organisation has 5 batches open.", "Retry-After", "1")
+		return
+	}
+	f.next++
+	b := &fakeBatch{id: fmt.Sprintf("bat_%026d", f.next), status: "uploading", createdAt: time.Now().UTC().Format(time.RFC3339), items: body.Items}
+	for _, item := range b.items {
+		item.status = "pending"
+	}
+	f.batches[b.id] = b
+	f.batchKeys[key] = b.id
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(f.batchView(b))
+}
+
+// upload takes a photo PUT to a batch's signed URL, which must carry no
+// key: the URL is the storage's.
+func (f *fakeAPI) upload(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" {
+		f.t.Errorf("a photo was put to its upload with the key")
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/upload/"), "/")
+	b := f.batches[parts[0]]
+	index, _ := strconv.Atoi(parts[len(parts)-1])
+	if b == nil || r.Method != http.MethodPut || index >= len(b.items) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	item := b.items[index]
+	data, _ := io.ReadAll(r.Body)
+	if f.failPuts[item.CustomID] {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if r.Header.Get("Content-Type") != item.ContentType || len(data) != item.SizeBytes {
+		f.t.Errorf("%s was put as %s, %d bytes, not %s, %d", item.CustomID, r.Header.Get("Content-Type"), len(data), item.ContentType, item.SizeBytes)
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	item.data = data
+	f.puts++
+	w.WriteHeader(http.StatusOK)
+}
+
+// finishBatches runs every batch started to its end, as the platform does
+// while no one follows it.
+func (f *fakeAPI) finishBatches() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, b := range f.batches {
+		for b.status == "running" {
+			f.runBatch(b)
+		}
+	}
+}
+
+// batchStatuses are the batches' statuses, by id.
+func (f *fakeAPI) batchStatuses() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var statuses []string
+	for _, b := range f.batches {
+		statuses = append(statuses, b.status)
+	}
+	sort.Strings(statuses)
+	return statuses
+}
+
+func (f *fakeAPI) startBatch(w http.ResponseWriter, b *fakeBatch) {
+	if b.status == "uploading" {
+		received := 0
+		for _, item := range b.items {
+			if item.data != nil {
+				received++
+			}
+		}
+		if f.batchStarted+received > f.batchQuota {
+			f.problem(w, http.StatusTooManyRequests, "quota_exceeded", "The organisation has started its batch photos of today, UTC.", "Retry-After", "3600")
+			return
+		}
+		f.batchStarted += received
+		for _, item := range b.items {
+			if item.data == nil {
+				item.status, item.code = "skipped", "photo_missing"
+				continue
+			}
+			f.next++
+			a := &fakeAnalysis{id: fmt.Sprintf("ana_%026d", f.next), file: item.Metadata.File, ends: "succeeded", status: "queued", left: f.steps,
+				createdAt: time.Now().UTC().Format(time.RFC3339), batch: b.id}
+			switch outcome, ok := f.outcomes[item.Metadata.File]; {
+			case ok:
+				a.ends, a.code, a.reason, a.objects = outcome.Status, outcome.Code, outcome.Reason, outcome.Objects
+			case bytes.Contains(item.data, []byte("cancel")):
+				a.ends, a.code, a.reason = "cancelled", "no_markers", "Why: no_markers."
+			case bytes.Contains(item.data, []byte("fail")):
+				a.ends, a.code, a.reason = "failed", "model_unavailable", "Why: model_unavailable."
+			default:
+				a.objects = []json.RawMessage{aLeaf}
+			}
+			f.analyses[a.id] = a
+			item.analysis = a
+		}
+		b.status = "running"
+	}
+	json.NewEncoder(w).Encode(f.batchView(b))
+}
+
+// runBatch moves a batch on, as the platform does: 10 of its photos at a
+// time, and the stop once more than half of its first 50 to end were not
+// measured.
+func (f *fakeAPI) runBatch(b *fakeBatch) {
+	if b.status != "running" || f.paused {
+		return
+	}
+	moved := 0
+	for _, item := range b.items {
+		if item.analysis != nil && !item.analysis.final && moved < 10 {
+			f.read(item.analysis)
+			moved++
+		}
+	}
+	var ended []*fakeAnalysis
+	for _, item := range b.items {
+		if item.analysis != nil && item.analysis.final {
+			ended = append(ended, item.analysis)
+		}
+	}
+	if len(ended) >= 50 && b.code == "" {
+		bad, codes := 0, map[string]int{}
+		for _, a := range ended[:50] {
+			if a.status != "succeeded" {
+				bad++
+				codes[a.code]++
+			}
+		}
+		if bad > 25 {
+			b.code, b.reason = "no_markers", "The photos do not show the calibration pad."
+			for _, item := range b.items {
+				if item.analysis != nil && !item.analysis.final && item.analysis.left == f.steps {
+					item.analysis.final, item.analysis.status, item.analysis.code = true, "cancelled", "batch_stopped"
+					item.status, item.code = "skipped", "batch_stopped"
+					item.analysis = nil
+				}
+			}
+		}
+	}
+	for _, item := range b.items {
+		if item.analysis != nil && !item.analysis.final {
+			return
+		}
+	}
+	b.status, b.endedAt = "ended", time.Now().UTC().Format(time.RFC3339)
+}
+
+func (f *fakeAPI) batchView(b *fakeBatch) map[string]any {
+	counts := map[string]int{"total": len(b.items), "pending": 0, "succeeded": 0, "cancelled": 0, "failed": 0, "skipped": 0}
+	for _, item := range b.items {
+		switch {
+		case item.analysis != nil && item.analysis.final:
+			counts[item.analysis.status]++
+		case item.status == "skipped":
+			counts["skipped"]++
+		default:
+			counts["pending"]++
+		}
+	}
+	view := map[string]any{"id": b.id, "object": "batch", "workflow": Workflow, "status": b.status, "code": nil, "reason": nil, "counts": counts,
+		"apiKeyId": "key_1", "userId": nil, "metadata": nil, "createdAt": b.createdAt, "expiresAt": "2026-12-01T00:00:00Z",
+		"startedAt": nil, "cancelRequestedAt": nil, "endedAt": nil, "links": map[string]string{}}
+	if b.code != "" {
+		view["code"], view["reason"] = b.code, b.reason
+	}
+	if b.endedAt != "" {
+		view["endedAt"] = b.endedAt
+	}
+	return view
+}
+
 func (f *fakeAPI) ended() int {
 	ended := 0
 	for _, a := range f.analyses {
@@ -316,7 +627,8 @@ func (f *fakeAPI) ended() int {
 func (f *fakeAPI) running() int {
 	running := 0
 	for _, a := range f.analyses {
-		if !a.final {
+		// A batch's analyses take no place in the cap.
+		if !a.final && a.batch == "" {
 			running++
 		}
 	}

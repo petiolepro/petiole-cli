@@ -41,12 +41,23 @@ type Options struct {
 	// Collecting bounds the results being read, and their photos drawn,
 	// at once.
 	Collecting int
+	// Batches sends the photos as batches of at most BatchSize, Putting
+	// of them put to their uploads at once, and reads a batch's items at
+	// most each ItemScan while it moves on. Without, each photo goes
+	// alone.
+	Batches   bool
+	BatchSize int
+	Putting   int
+	ItemScan  time.Duration
 }
 
 // Defaults are a run's options: 8 analyses at once of the organisation's
 // 10, so its other keys and users are not shut out.
 func Defaults(workflow string) Options {
-	return Options{Workflow: workflow, AtOnce: 8, Sending: 3, Poll: 5 * time.Second, Lag: 45 * time.Second, Tries: 3, Lost: 2 * time.Minute, Collecting: 2}
+	return Options{
+		Workflow: workflow, AtOnce: 8, Sending: 3, Poll: 5 * time.Second, Lag: 45 * time.Second, Tries: 3, Lost: 2 * time.Minute, Collecting: 2,
+		BatchSize: api.MaxBatchItems, Putting: 4, ItemScan: 30 * time.Second,
+	}
 }
 
 // Kind is what happened to a photo.
@@ -69,6 +80,11 @@ const (
 	Measured
 	// Changed: its analysis moved on, to Entry.Status and Step.
 	Changed
+	// BatchMade, BatchStarted and BatchEnded: a batch, Batch, as
+	// BatchRecord has it.
+	BatchMade
+	BatchStarted
+	BatchEnded
 )
 
 // Event is a photo's change, as it happens.
@@ -81,6 +97,9 @@ type Event struct {
 	Reason string
 	// Step is where a running analysis is: "step 2 of 5".
 	Step string
+	// Batch and BatchRecord are a batch's event's.
+	Batch       string
+	BatchRecord folder.BatchRecord
 }
 
 // Result is how a run ended.
@@ -118,18 +137,21 @@ type flight struct {
 	step string
 }
 
-// collect is a measured photo whose result is to be read.
+// collect is a measured photo whose result is to be read; with outcome,
+// a photo not measured whose reason is.
 type collect struct {
 	rel, path, analysis string
+	outcome             bool
 }
 
 type collected struct {
 	collect
-	leaves []folder.Leaf
-	marked string
-	note   string
-	gone   bool
-	err    error
+	leaves       []folder.Leaf
+	marked       string
+	note         string
+	code, reason string
+	gone         bool
+	err          error
 }
 
 type outcome struct {
@@ -169,7 +191,21 @@ type runner struct {
 	// cancelSends ends the photos being sent, when the run stops for an
 	// error: what the API took of them, the next run's same key finds.
 	cancelSends context.CancelFunc
+	// jobs are the run's batches; putting counts the photos being put to
+	// their uploads.
+	jobs    []*batchJob
+	putting int
+	puts    chan putOutcome
+	// dirty: the record has changes that are written at most each
+	// saveEvery; saved is when it was last written.
+	dirty bool
+	saved time.Time
 }
+
+// saveEvery bounds how often changes that cost nothing to lose are
+// written: a folder of a thousand photos is not written whole a thousand
+// times.
+const saveEvery = time.Second
 
 // Run sends plan's photos, follows them and the analyses plan follows to
 // their end, and writes each change to record. It returns when every
@@ -185,11 +221,19 @@ func Run(ctx context.Context, client *api.Client, record *folder.Record, plan fo
 		flights:   map[string]*flight{},
 		done:      make(chan outcome),
 		collected: make(chan collected),
+		puts:      make(chan putOutcome),
 		listWorks: true,
 		lastHeard: time.Now(),
 	}
 	for _, follow := range plan.Follow {
 		r.flights[follow.Analysis] = &flight{rel: follow.Rel}
+	}
+	for _, follow := range plan.Batches {
+		r.jobs = append(r.jobs, r.followedBatch(follow))
+	}
+	if opts.Batches && len(r.pending) > 0 {
+		r.jobs = append(r.jobs, newBatchJobs(r.pending, max(min(opts.BatchSize, api.MaxBatchItems), 1))...)
+		r.pending = nil
 	}
 	for _, c := range plan.Collect {
 		r.toCollect = append(r.toCollect, collect{rel: c.Rel, path: c.Path, analysis: c.Analysis})
@@ -208,6 +252,16 @@ func Run(ctx context.Context, client *api.Client, record *folder.Record, plan fo
 	for _, f := range r.flights {
 		r.result.Running = append(r.result.Running, f.rel)
 	}
+	for _, job := range r.jobs {
+		for _, send := range job.photos {
+			switch entry := r.record.Photos[send.Rel]; {
+			case job.stage == stageMake:
+				r.result.Unsent = append(r.result.Unsent, send.Rel)
+			case entry != nil && entry.Batch == job.id && !entry.Ended():
+				r.result.Running = append(r.result.Running, send.Rel)
+			}
+		}
+	}
 	slices.Sort(r.result.Running)
 
 	return r.result
@@ -223,9 +277,11 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		r.drain()
 	}()
 	for {
+		r.advanceBatches(sendCtx)
+		r.startPuts(sendCtx)
 		r.startSends(sendCtx)
 		r.startCollects(sendCtx)
-		if r.sending == 0 && r.collecting == 0 && len(r.flights) == 0 && len(r.toCollect) == 0 && (len(r.pending) == 0 || r.stopped) {
+		if r.sending == 0 && r.collecting == 0 && len(r.flights) == 0 && len(r.toCollect) == 0 && (len(r.pending) == 0 || r.stopped) && !r.batchesBusy() {
 			return
 		}
 		select {
@@ -238,16 +294,24 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		case c := <-r.collected:
 			r.collecting--
 			r.read(ctx, c)
+		case p := <-r.puts:
+			r.putting--
+			r.heard(p.err)
+			r.tookPut(p)
 		case <-ticker.C:
 			if len(r.flights) > 0 {
 				r.poll(ctx)
 			}
+			r.followBatches(ctx)
 			if since := time.Since(r.lastHeard); since > r.opts.Lost {
 				r.stop(fmt.Errorf("%w for %s", ErrLost, since.Round(time.Second)))
 			}
 		}
 		if r.result.Err != nil {
 			return
+		}
+		if r.dirty && time.Since(r.saved) >= saveEvery {
+			r.save()
 		}
 	}
 }
@@ -264,7 +328,7 @@ func (r *runner) stop(err error) {
 // records what they got.
 func (r *runner) drain() {
 	r.stopped = true
-	for r.sending > 0 || r.collecting > 0 {
+	for r.sending > 0 || r.collecting > 0 || r.putting > 0 {
 		select {
 		case o := <-r.done:
 			r.sending--
@@ -272,8 +336,12 @@ func (r *runner) drain() {
 		case c := <-r.collected:
 			r.collecting--
 			r.read(context.Background(), c)
+		case p := <-r.puts:
+			r.putting--
+			r.tookPut(p)
 		}
 	}
+	r.save()
 }
 
 func (r *runner) startCollects(ctx context.Context) {
@@ -548,7 +616,7 @@ func (r *runner) update(id string, analysis api.Analysis) {
 		step = fmt.Sprintf("step %d of %d", analysis.Step.Index, analysis.Step.Count)
 	}
 	if changed || analysis.Final {
-		r.save()
+		r.touch()
 	}
 	if !analysis.Final && (changed || step != f.step) {
 		f.step = step
@@ -562,7 +630,16 @@ func (r *runner) update(id string, analysis api.Analysis) {
 	}
 }
 
+// touch notes a change of the record that is written with the next save,
+// within saveEvery.
+func (r *runner) touch() {
+	r.dirty = true
+}
+
+// save writes the record now: what would cost an analysis or a batch to
+// lose, such as an id the API gave.
 func (r *runner) save() {
+	r.dirty, r.saved = false, time.Now()
 	if err := r.record.Save(); err != nil {
 		r.stop(fmt.Errorf("%s could not be written: %w", r.record.Path(), err))
 	}

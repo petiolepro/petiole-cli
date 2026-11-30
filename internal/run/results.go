@@ -26,6 +26,9 @@ func (r *runner) collect(ctx context.Context, job collect) collected {
 	case err != nil:
 		out.err = err
 		return out
+	case job.outcome:
+		out.code, out.reason = result.Code, result.Reason
+		return out
 	case !result.Ended || result.Status != folder.StatusSucceeded:
 		out.err = fmt.Errorf("the API answered the result of an analysis %s", result.Status)
 		return out
@@ -102,9 +105,22 @@ func (r *runner) read(ctx context.Context, c collected) {
 	}
 	r.heard(c.err)
 	switch {
+	case c.outcome && c.err != nil && ctx.Err() == nil && !errors.Is(c.err, context.Canceled) && r.tries["outcome "+c.rel] < r.opts.Tries-1:
+		r.tries["outcome "+c.rel]++
+		r.toCollect = append(r.toCollect, c.collect)
+	case c.outcome:
+		// The reason in words, when it could be read; the line either way.
+		if c.err == nil && c.reason != "" {
+			entry.Reason = c.reason
+			if entry.Code == "" {
+				entry.Code = c.code
+			}
+			r.touch()
+		}
+		r.report(Event{Kind: Ended, Rel: c.rel, Entry: *entry})
 	case c.gone:
 		entry.ResultGone = true
-		r.save()
+		r.touch()
 		r.report(Event{Kind: Measured, Rel: c.rel, Entry: *entry, Reason: "the result is no longer kept: the API keeps one 30 days"})
 	case c.err != nil && (ctx.Err() != nil || errors.Is(c.err, context.Canceled)):
 		// Stopped: the next run reads it.
@@ -120,7 +136,7 @@ func (r *runner) read(ctx context.Context, c collected) {
 		entry.Leaves = &leaves
 		entry.Marked = c.marked
 		entry.Note = c.note
-		r.save()
+		r.touch()
 		r.report(Event{Kind: Measured, Rel: c.rel, Entry: *entry})
 	}
 }

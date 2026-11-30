@@ -166,7 +166,7 @@ func TestThePlanSendsTheNewTheChangedAndTheFailed(t *testing.T) {
 		"half-sent.jpg": {SHA256: digest("half-sent"), Attempt: 1},
 	}
 
-	plan := record.Plan(check)
+	plan := record.Plan(check, false)
 
 	sends := map[string]Send{}
 	for _, send := range plan.Send {
@@ -196,14 +196,14 @@ func TestThePlanTrustsTheRecordedDigestOfAnUnchangedFile(t *testing.T) {
 	record, _ := LoadRecord(root)
 	record.Photos["a.jpg"] = &Entry{SHA256: "recorded", Bytes: 4, ModTime: when.Format(time.RFC3339Nano), Attempt: 1, Status: StatusSucceeded}
 
-	if plan := record.Plan(check); plan.Measured != 1 || len(plan.Send) != 0 {
+	if plan := record.Plan(check, false); plan.Measured != 1 || len(plan.Send) != 0 {
 		t.Fatalf("an unchanged file was read again: %+v", plan)
 	}
 
 	later := when.Add(time.Minute)
 	os.Chtimes(path, later, later)
 	check, _ = Scan(root, takes)
-	if plan := record.Plan(check); len(plan.Send) != 1 || !plan.Send[0].Again {
+	if plan := record.Plan(check, false); len(plan.Send) != 1 || !plan.Send[0].Again {
 		t.Fatalf("a file touched since was not read again: %+v", plan)
 	}
 }

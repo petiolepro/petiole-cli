@@ -48,6 +48,7 @@ type spec struct {
 				Items struct {
 					Ref string `yaml:"$ref"`
 				} `yaml:"items"`
+				MaxItems int `yaml:"maxItems"`
 			} `yaml:"properties"`
 		} `yaml:"schemas"`
 		SecuritySchemes map[string]struct {
@@ -309,5 +310,41 @@ func TestTheLeafsPropertiesAreTheRegistrys(t *testing.T) {
 	}
 	if version, _ := leaf["version"].(int); version != LeafVersion {
 		t.Errorf("the leaf is of version %v, and the command reads version %d", leaf["version"], LeafVersion)
+	}
+}
+
+func TestTheBatchesAreTheSpecsOperations(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "post", "/v1/batches", []parameter{{"Idempotency-Key", "header"}}, "201", "Batch")
+	if got := s.Paths["/v1/batches"]["post"].RequestBody.Content["application/json"].Schema.Ref; got != "#/components/schemas/CreateBatch" {
+		t.Fatalf("POST /v1/batches takes %q", got)
+	}
+	for schema, value := range map[string]any{"CreateBatch": NewBatch{}, "CreateBatchItem": NewBatchItem{}} {
+		found := s.Components.Schemas[schema]
+		for _, field := range jsonFields(value) {
+			if _, ok := found.Properties[field]; !ok {
+				t.Errorf("%s has no field %s, which the client sends", schema, field)
+			}
+		}
+		for _, field := range found.Required {
+			if !slices.Contains(jsonFields(value), field) {
+				t.Errorf("%s.%s is required, and the client does not send it", schema, field)
+			}
+		}
+	}
+	operation(t, s, "get", "/v1/batches", []parameter{{"limit", "query"}}, "200", "BatchList")
+	operation(t, s, "get", "/v1/batches/{id}", []parameter{{"id", "path"}}, "200", "Batch")
+	fields(t, s, "Batch", Batch{})
+	fields(t, s, "BatchCounts", BatchCounts{})
+	operation(t, s, "get", "/v1/batches/{id}/uploads", []parameter{{"id", "path"}, {"limit", "query"}, {"startingAfter", "query"}}, "200", "BatchUploadList")
+	fields(t, s, "BatchUploadList", batchUploadList{})
+	fields(t, s, "BatchUpload", BatchUpload{})
+	operation(t, s, "post", "/v1/batches/{id}/start", []parameter{{"id", "path"}, {"Idempotency-Key", "header"}}, "200", "Batch")
+	operation(t, s, "get", "/v1/batches/{id}/items", []parameter{{"id", "path"}, {"limit", "query"}, {"startingAfter", "query"}}, "200", "BatchItemList")
+	fields(t, s, "BatchItemList", batchItemList{})
+	fields(t, s, "BatchItem", BatchItem{})
+	if most := s.Components.Schemas["CreateBatch"].Properties["items"].MaxItems; most != MaxBatchItems {
+		t.Fatalf("a batch takes %d photos in the spec, and %d in the client", most, MaxBatchItems)
 	}
 }

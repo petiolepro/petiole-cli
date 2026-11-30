@@ -23,6 +23,20 @@ const (
 	StatusCancelled = "cancelled"
 	StatusFailed    = "failed"
 	StatusRefused   = "refused"
+	// StatusSkipped: a batch's photo that never ran, and cost nothing:
+	// it did not reach the batch, or the batch was cancelled or stopped.
+	StatusSkipped = "skipped"
+	// StatusUploading and StatusUploaded: a batch's photo before the batch
+	// starts.
+	StatusUploading = "uploading"
+	StatusUploaded  = "uploaded"
+)
+
+// The codes of a photo a batch skipped.
+const (
+	CodeBatchStopped   = "batch_stopped"
+	CodePhotoMissing   = "photo_missing"
+	CodeBatchCancelled = "batch_cancelled"
 )
 
 // Record is what was sent of a folder, and where each analysis stands.
@@ -33,6 +47,8 @@ type Record struct {
 	API      string            `json:"api,omitempty"`
 	Workflow string            `json:"workflow,omitempty"`
 	Photos   map[string]*Entry `json:"photos"`
+	// Batches are the batches the photos were sent in, by id.
+	Batches map[string]*BatchRecord `json:"batches,omitempty"`
 
 	path string
 }
@@ -45,7 +61,9 @@ type Entry struct {
 	// Attempt counts the photo's sends, from 1. With its path and its
 	// digest it makes the Idempotency-Key, so a send that is repeated
 	// before it is recorded makes no second analysis.
-	Attempt  int    `json:"attempt"`
+	Attempt int `json:"attempt"`
+	// Batch is the batch the photo was sent in; "" for one sent alone.
+	Batch    string `json:"batch,omitempty"`
 	Analysis string `json:"analysis,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Code     string `json:"code,omitempty"`
@@ -66,6 +84,35 @@ type Entry struct {
 	ResultGone bool `json:"resultGone,omitempty"`
 	// Note says what went wrong here with a result that was read.
 	Note string `json:"note,omitempty"`
+}
+
+// BatchRecord is a batch as it was last read.
+type BatchRecord struct {
+	// Status is uploading, queued, running, ended, cancelled or expired.
+	Status string `json:"status"`
+	// Code and Reason say why it stopped before its last photo.
+	Code      string      `json:"code,omitempty"`
+	Reason    string      `json:"reason,omitempty"`
+	Items     int         `json:"items"`
+	Counts    BatchCounts `json:"counts"`
+	CreatedAt string      `json:"createdAt,omitempty"`
+	ExpiresAt string      `json:"expiresAt,omitempty"`
+	StartedAt string      `json:"startedAt,omitempty"`
+	EndedAt   string      `json:"endedAt,omitempty"`
+}
+
+// BatchCounts is a batch's photos by where they stand.
+type BatchCounts struct {
+	Pending   int `json:"pending"`
+	Succeeded int `json:"succeeded"`
+	Cancelled int `json:"cancelled"`
+	Failed    int `json:"failed"`
+	Skipped   int `json:"skipped"`
+}
+
+// Final says no photo of the batch will run, or run again.
+func (b *BatchRecord) Final() bool {
+	return b.Status == "ended" || b.Status == "cancelled" || b.Status == "expired"
 }
 
 // Leaf is one leaf of a measured photo, as the table has it; a value the
@@ -102,16 +149,17 @@ func (e *Entry) NeedsResult(root string) bool {
 // nothing more comes of it.
 func (e *Entry) Ended() bool {
 	switch e.Status {
-	case StatusSucceeded, StatusCancelled, StatusFailed, StatusRefused:
+	case StatusSucceeded, StatusCancelled, StatusFailed, StatusRefused, StatusSkipped:
 		return true
 	}
 
 	return false
 }
 
-// Running says the photo has an analysis that has not ended.
+// Running says the photo has an analysis, alone or in a batch, that has
+// not ended.
 func (e *Entry) Running() bool {
-	return e.Analysis != "" && !e.Ended()
+	return (e.Analysis != "" || e.Batch != "") && !e.Ended()
 }
 
 // RecordPath is where a folder's record is.
@@ -122,7 +170,7 @@ func RecordPath(root string) string {
 // LoadRecord reads the record of the folder at root; one with nothing in
 // it when there is none.
 func LoadRecord(root string) (*Record, error) {
-	record := &Record{Version: recordVersion, Photos: map[string]*Entry{}, path: RecordPath(root)}
+	record := &Record{Version: recordVersion, Photos: map[string]*Entry{}, Batches: map[string]*BatchRecord{}, path: RecordPath(root)}
 	data, err := os.ReadFile(record.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return record, nil
@@ -138,6 +186,9 @@ func LoadRecord(root string) (*Record, error) {
 	}
 	if record.Photos == nil {
 		record.Photos = map[string]*Entry{}
+	}
+	if record.Batches == nil {
+		record.Batches = map[string]*BatchRecord{}
 	}
 	for rel, entry := range record.Photos {
 		if entry == nil {

@@ -52,7 +52,7 @@ func planOf(t *testing.T, names ...string) (*folder.Record, folder.Plan) {
 		t.Fatal(err)
 	}
 
-	return record, record.Plan(check)
+	return record, record.Plan(check, false)
 }
 
 // A photo the network will not carry is tried a few times, and is then
