@@ -1,0 +1,466 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/petiolepro/petiole-cli/internal/api"
+	"github.com/petiolepro/petiole-cli/internal/credentials"
+	"github.com/petiolepro/petiole-cli/internal/folder"
+	"github.com/petiolepro/petiole-cli/internal/run"
+)
+
+// bench is a folder of photos, the command, and a fake of the API.
+type bench struct {
+	t      *testing.T
+	api    *fakeAPI
+	dir    string
+	stdout bytes.Buffer
+	stderr bytes.Buffer
+	// measureCode is the last run's exit code.
+	measureCode int
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	b := &bench{t: t, api: newFakeAPI(t), dir: t.TempDir()}
+	// The command measures the folder it is run in.
+	t.Chdir(b.dir)
+	return b
+}
+
+func (b *bench) measure(ctx context.Context, args ...string) int {
+	b.t.Helper()
+	b.stdout.Reset()
+	b.stderr.Reset()
+	getenv := func(name string) string {
+		switch name {
+		case EnvAPI:
+			return b.api.server.URL
+		case credentials.EnvKey:
+			return testKey
+		}
+		return ""
+	}
+	env := Env{
+		Stdin:  strings.NewReader(""),
+		Stdout: &b.stdout,
+		Stderr: &b.stderr,
+		Getenv: getenv,
+		Store: func(account string) *credentials.Store {
+			return &credentials.Store{Account: account, Dir: b.t.TempDir(), Ring: &memoryRing{secrets: map[string]string{}}, Getenv: getenv}
+		},
+		Client: func(origin, key string) *api.Client {
+			return &api.Client{BaseURL: origin, Key: key, UserAgent: "petiole-cli/test", Sleep: func(time.Duration) {}}
+		},
+		Run: func(workflow string) run.Options {
+			options := run.Defaults(workflow)
+			options.Poll = 2 * time.Millisecond
+			options.Lag = 20 * time.Millisecond
+			options.Lost = 10 * time.Second
+			return options
+		},
+	}
+
+	return Run(ctx, append([]string{"measure"}, args...), env)
+}
+
+func (b *bench) output() string {
+	return b.stdout.String() + b.stderr.String()
+}
+
+// photo writes a JPEG of the folder, whose bytes say how it ends.
+func (b *bench) photo(rel, content string) {
+	b.t.Helper()
+	b.file(rel, "\xff\xd8\xff\xe0"+rel+" "+content)
+}
+
+func (b *bench) file(rel, content string) {
+	b.t.Helper()
+	path := filepath.Join(b.dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) record() *folder.Record {
+	b.t.Helper()
+	record, err := folder.LoadRecord(b.dir)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return record
+}
+
+func (b *bench) expect(code int, want ...string) {
+	b.t.Helper()
+	if got := b.measureCode; got != code {
+		b.t.Errorf("exit %d, want %d", got, code)
+	}
+	for _, line := range want {
+		if !strings.Contains(b.output(), line) {
+			b.t.Errorf("the output lacks %q", line)
+		}
+	}
+	if b.t.Failed() {
+		b.t.Fatalf("output:\n%s", b.output())
+	}
+}
+
+// The ticket's done when: a folder of 100 photos runs to its end, and a
+// second run with five photos added sends five.
+func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
+	b := newBench(t)
+	for i := range 100 {
+		b.photo(fmt.Sprintf("plot %d/IMG_%04d.jpg", i%4+1, i), "")
+	}
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "100  photos to send", "Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.", "[100/100]", "Done: 100 sent; 100 measured.")
+	if made := b.api.madeFor(); len(made) != 100 {
+		t.Fatalf("%d photos were made analyses of", len(made))
+	}
+	if b.api.maxRunning > 8 {
+		t.Fatalf("%d analyses ran at once", b.api.maxRunning)
+	}
+	record := b.record()
+	if len(record.Photos) != 100 || record.Photos["plot 1/IMG_0000.jpg"].Status != folder.StatusSucceeded || record.API != b.api.server.URL || record.Workflow != Workflow {
+		t.Fatalf("the record holds %d photos: %+v", len(record.Photos), record.Photos["plot 1/IMG_0000.jpg"])
+	}
+
+	for i := 100; i < 105; i++ {
+		b.photo(fmt.Sprintf("plot 5/IMG_%04d.jpg", i), "")
+	}
+	posts := b.api.posts
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "5  photos to send", "100  measured before", "Done: 5 sent; 5 measured.")
+	if sent := b.api.posts - posts; sent != 5 {
+		t.Fatalf("the second run sent %d photos", sent)
+	}
+	for file, count := range b.api.madeFor() {
+		if count != 1 {
+			t.Errorf("%s was made %d analyses of", file, count)
+		}
+	}
+
+	b.measureCode = b.measure(context.Background())
+	b.expect(ExitOK, "105  measured before", "Nothing new to send.")
+}
+
+func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
+	b := newBench(t)
+	b.photo("good.jpg", "")
+	b.file("good.png", "\x89PNG\r\n\x1a\nimage")
+	b.file("IMG_0001.HEIC", "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00")
+	b.file("scan.tif", "II*\x00tiff")
+	b.file("big.jpg", "\xff\xd8\xff"+strings.Repeat("x", 2<<20))
+	b.file("notes.jpg", "these are notes")
+	b.file("empty.png", "")
+	b.file("notes.txt", "these are notes")
+	b.file("data.csv", "a,b")
+	b.photo(".hidden.jpg", "")
+	b.photo(".thumbnails/a.jpg", "")
+	b.photo("Petiole/marked/good.jpg", "")
+	b.photo("inner/Petiole/sent-before.jpg", "")
+
+	b.measureCode = b.measure(context.Background(), "--dry-run")
+
+	b.expect(ExitOK,
+		"which takes JPEG and PNG up to 1 MB.",
+		"2  photos to send",
+		"5  not sent:",
+		"IMG_0001.HEIC  HEIC; leaf_area_v1 takes JPEG and PNG",
+		"scan.tif       TIFF; leaf_area_v1 takes JPEG and PNG",
+		"big.jpg        2 MB; leaf_area_v1 takes up to 1 MB",
+		"notes.jpg      its content is no image the API knows, whatever its name; leaf_area_v1 takes JPEG and PNG",
+		"empty.png      empty",
+		"2  other files, which are no images: left alone",
+		"Today, UTC, this key has made 0 of the 500 analyses a day it may make (the platform's default), so 500 are left.",
+		"Nothing was sent (--dry-run). A run would send 2 photos as analyses of leaf_area_v1.",
+	)
+	if b.api.posts != 0 {
+		t.Fatalf("a dry run sent %d photos", b.api.posts)
+	}
+	if _, err := os.Stat(filepath.Join(b.dir, "Petiole", "sent.json")); err == nil {
+		t.Fatal("a dry run wrote a record")
+	}
+}
+
+func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
+	b := newBench(t)
+	b.photo("measured.jpg", "")
+	b.photo("changed.jpg", "")
+	b.photo("no-pad.jpg", "cancel")
+	b.photo("failed.jpg", "fail")
+	b.photo("refused.jpg", "refuse")
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed,
+		"no-pad.jpg  not measured: Why: no_markers (no_markers)",
+		"failed.jpg  failed: Why: model_unavailable (model_unavailable); the next run sends it again",
+		"refused.jpg  refused by the API: The image is of no type the API knows, and leaf_area_v1 takes image/jpeg, image/png (image_type_not_allowed)",
+		"Done: 4 sent; 2 measured, 1 not measured, 1 failed, 1 refused.",
+		"The next run sends again the photos that failed or were not sent.",
+	)
+
+	b.photo("changed.jpg", "changed")
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed, "2  photos to send", "1  measured before", "2  not measured before, and not sent again: the same photo would end the same way", "Done: 2 sent; 1 measured, 1 failed.")
+	made := b.api.madeFor()
+	if made["changed.jpg"] != 2 || made["failed.jpg"] != 2 || made["measured.jpg"] != 1 || made["no-pad.jpg"] != 1 || made["refused.jpg"] != 0 {
+		t.Fatalf("analyses made of each photo: %v", made)
+	}
+	if entry := b.record().Photos["failed.jpg"]; entry.Attempt != 2 || entry.Status != folder.StatusFailed {
+		t.Fatalf("failed.jpg is recorded as %+v", entry)
+	}
+}
+
+func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
+	b := newBench(t)
+	for i := range 10 {
+		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
+	}
+	b.api.do(func(f *fakeAPI) { f.used = 496 })
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed,
+		"10  photos to send",
+		"this key has made 496 of the 500 analyses a day it may make (the platform's default), so 4 are left.",
+		"6 photos wait for a run after midnight UTC, in ",
+		"say how many with --daily-limit.",
+		"Done: 4 sent; 4 measured.",
+	)
+
+	b.api.do(func(f *fakeAPI) { f.quota = 2000 })
+	b.measureCode = b.measure(context.Background(), "--daily-limit", "2000", "--limit", "5")
+
+	b.expect(ExitOK, "6  photos to send", "1 photo waits for the next run, as --limit says.", "Done: 5 sent; 5 measured.")
+}
+
+func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
+	b := newBench(t)
+	for i := range 10 {
+		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
+	}
+	// The organisation's other keys have used the day, which this key
+	// cannot see.
+	b.api.do(func(f *fakeAPI) { f.quota = 3 })
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed, "So far: 3 sent; 3 measured.", "The day's analyses are used up: The organisation has made its analyses of today, UTC. 7 photos were not sent; run again after midnight UTC")
+	if len(b.api.madeFor()) != 3 || len(b.record().Photos) != 3 {
+		t.Fatalf("%d analyses made, %d recorded", len(b.api.madeFor()), len(b.record().Photos))
+	}
+
+	b.api.do(func(f *fakeAPI) { f.quota = 500 })
+	b.measureCode = b.measure(context.Background())
+	b.expect(ExitOK, "7  photos to send", "3  measured before", "Done: 7 sent; 7 measured.")
+}
+
+func TestTheCapOnAnalysesAtOnceIsWaitedOut(t *testing.T) {
+	b := newBench(t)
+	for i := range 6 {
+		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
+	}
+	// Eight of the organisation's ten run already, for its other keys.
+	b.api.do(func(f *fakeAPI) { f.others = 8 })
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "Done: 6 sent; 6 measured.")
+	if b.api.maxRunning > 10 {
+		t.Fatalf("%d analyses ran at once, of a cap of 10", b.api.maxRunning)
+	}
+}
+
+// Stopped while its analyses run, a run leaves them to the next, which
+// follows them and sends none of them again.
+func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
+	b := newBench(t)
+	for i := range 12 {
+		b.photo(fmt.Sprintf("IMG_%02d.jpg", i), "")
+	}
+	b.api.do(func(f *fakeAPI) { f.paused = true })
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		for len(b.api.madeFor()) < 8 {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		stop()
+	}()
+
+	b.measureCode = b.measure(ctx)
+
+	b.expect(ExitFailed, "Stopped.", "8 analyses go on running on the platform, and 4 photos were not sent: run `petiole measure` again")
+	if running := 0; true {
+		for _, entry := range b.record().Photos {
+			if entry.Running() {
+				running++
+			}
+		}
+		if running != 8 {
+			t.Fatalf("%d analyses are recorded as running", running)
+		}
+	}
+
+	b.api.do(func(f *fakeAPI) { f.paused = false })
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "4  photos to send", "8  still running from an earlier run: followed, not sent again",
+		"Sending 4 photos as analyses of leaf_area_v1, and following 8 of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
+	for file, count := range b.api.madeFor() {
+		if count != 1 {
+			t.Errorf("%s was made %d analyses of", file, count)
+		}
+	}
+}
+
+// Without the list, as an API that has none, each analysis is asked for
+// by its id.
+func TestTheStatusesAreReadOneByOneWithoutTheList(t *testing.T) {
+	b := newBench(t)
+	for i := range 3 {
+		b.photo(fmt.Sprintf("IMG_%d.jpg", i), "")
+	}
+	b.api.do(func(f *fakeAPI) { f.noList = true })
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "Done: 3 sent; 3 measured.")
+}
+
+// A folder that the folder runner of the first bet measured goes on with
+// the command, which reads its record.
+func TestTheFolderRunnersRecordIsRead(t *testing.T) {
+	b := newBench(t)
+	b.photo("IMG_1.jpg", "")
+	b.photo("IMG_2.jpg", "")
+	digest, err := folder.Digest(filepath.Join(b.dir, "IMG_1.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.file("Petiole/sent.json", `{
+ "version": 1,
+ "photos": {
+  "IMG_1.jpg": {"sha256": "`+digest+`", "bytes": 20, "attempt": 1, "analysis": "ana_01KB0000000000000000000000", "status": "succeeded",
+   "createdAt": "2026-11-30T13:38:00Z", "code": null, "reason": null, "leaves": [{"leaf": 1, "area_cm2": 42.1}], "upload_s": 3.9, "queue_s": 11.0}
+ },
+ "api": "`+b.api.server.URL+`",
+ "workflow": "leaf_area_v1"
+}`)
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitOK, "1  photo to send", "1  measured before", "Done: 1 sent; 1 measured.")
+	if made := b.api.madeFor(); made["IMG_1.jpg"] != 0 || made["IMG_2.jpg"] != 1 {
+		t.Fatalf("analyses made: %v", made)
+	}
+}
+
+func TestARecordOfAnotherAPIIsNotMixedWithThisOne(t *testing.T) {
+	b := newBench(t)
+	b.photo("IMG_1.jpg", "")
+	b.file("Petiole/sent.json", `{"version":1,"api":"https://api.petiole.pro","workflow":"leaf_area_v1","photos":{}}`)
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed, "records analyses of leaf_area_v1 at https://api.petiole.pro, and this run is of leaf_area_v1 at "+b.api.server.URL)
+	if b.api.posts != 0 {
+		t.Fatal("a photo was sent")
+	}
+}
+
+func TestOnePhotoIsMeasuredOnItsOwn(t *testing.T) {
+	b := newBench(t)
+	b.photo("IMG_1.jpg", "")
+	b.photo("IMG_2.jpg", "")
+
+	b.measureCode = b.measure(context.Background(), filepath.Join(b.dir, "IMG_2.jpg"))
+
+	b.expect(ExitOK, "1  photo to send", "Done: 1 sent; 1 measured.")
+	if made := b.api.madeFor(); made["IMG_2.jpg"] != 1 || len(made) != 1 {
+		t.Fatalf("analyses made: %v", made)
+	}
+	if _, ok := b.record().Photos["IMG_2.jpg"]; !ok {
+		t.Fatal("the photo is not recorded in its folder")
+	}
+}
+
+func TestMeasureSaysWhatIsWrongBeforeSendingAnything(t *testing.T) {
+	t.Run("no such folder", func(t *testing.T) {
+		b := newBench(t)
+		b.measureCode = b.measure(context.Background(), filepath.Join(b.dir, "nowhere"))
+		b.expect(ExitUsage, "no folder or photo at ")
+	})
+	t.Run("two folders", func(t *testing.T) {
+		b := newBench(t)
+		b.measureCode = b.measure(context.Background(), b.dir, b.dir)
+		b.expect(ExitUsage, "is not expected")
+	})
+	t.Run("a key the API refuses", func(t *testing.T) {
+		b := newBench(t)
+		b.photo("IMG_1.jpg", "")
+		b.api.do(func(f *fakeAPI) { f.key = "ptl_live_another" })
+		b.measureCode = b.measure(context.Background(), b.dir)
+		b.expect(ExitFailed, "The API did not accept the key")
+	})
+	t.Run("a key without the workflow", func(t *testing.T) {
+		b := newBench(t)
+		b.api.do(func(f *fakeAPI) { f.withoutLeafArea = true })
+		b.measureCode = b.measure(context.Background(), b.dir)
+		b.expect(ExitFailed, "this key may not use leaf_area_v1; it may use calibration_v1.")
+	})
+	t.Run("flags after the folder", func(t *testing.T) {
+		b := newBench(t)
+		b.photo("IMG_1.jpg", "")
+		b.measureCode = b.measure(context.Background(), b.dir, "--dry-run")
+		b.expect(ExitOK, "Nothing was sent (--dry-run).")
+	})
+}
+
+func TestTheRecordIsJSONOfTheRunnersShape(t *testing.T) {
+	b := newBench(t)
+	b.photo("IMG_1.jpg", "cancel")
+
+	b.measureCode = b.measure(context.Background())
+
+	data, err := os.ReadFile(filepath.Join(b.dir, "Petiole", "sent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Version int
+		API     string
+		Photos  map[string]map[string]any
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	entry := record.Photos["IMG_1.jpg"]
+	for _, field := range []string{"sha256", "bytes", "attempt", "analysis", "status", "code", "reason", "createdAt", "sentAt"} {
+		if _, ok := entry[field]; !ok {
+			t.Errorf("the entry lacks %s: %v", field, entry)
+		}
+	}
+	if record.Version != 1 || entry["status"] != "cancelled" || entry["code"] != "no_markers" {
+		t.Fatalf("record = %+v", record)
+	}
+}

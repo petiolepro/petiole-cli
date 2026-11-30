@@ -25,6 +25,13 @@ type spec struct {
 			Name string `yaml:"name"`
 			In   string `yaml:"in"`
 		} `yaml:"parameters"`
+		RequestBody struct {
+			Content map[string]struct {
+				Schema struct {
+					Ref string `yaml:"$ref"`
+				} `yaml:"schema"`
+			} `yaml:"content"`
+		} `yaml:"requestBody"`
 		Responses map[string]struct {
 			Content map[string]struct {
 				Schema struct {
@@ -147,4 +154,102 @@ func TestAProblemIsTheSpecs(t *testing.T) {
 	if !slices.Contains(schema.Required, "code") {
 		t.Errorf("Problem.code is not required by the spec: %v", schema.Required)
 	}
+}
+
+type parameter = struct {
+	Name string `yaml:"name"`
+	In   string `yaml:"in"`
+}
+
+// operation is the spec's operation, which takes a key and these
+// parameters, and answers status with schema.
+func operation(t *testing.T, s spec, method, path string, parameters []parameter, status, schema string) {
+	t.Helper()
+	op, ok := s.Paths[path][method]
+	if !ok {
+		t.Fatalf("the spec has no %s %s", method, path)
+	}
+	if !slices.ContainsFunc(op.Security, func(scheme map[string][]string) bool { _, ok := scheme["apiKey"]; return ok }) {
+		t.Errorf("%s %s does not take a key: %v", method, path, op.Security)
+	}
+	for _, want := range parameters {
+		if !slices.Contains(op.Parameters, want) {
+			t.Errorf("%s %s has no %s parameter %s", method, path, want.In, want.Name)
+		}
+	}
+	if got := op.Responses[status].Content["application/json"].Schema.Ref; got != "#/components/schemas/"+schema {
+		t.Errorf("%s %s answers %s with %s, and the client reads a %s", method, path, status, got, schema)
+	}
+}
+
+// fields checks that every field value decodes is a required field of the
+// spec's schema.
+func fields(t *testing.T, s spec, schema string, value any) {
+	t.Helper()
+	found, ok := s.Components.Schemas[schema]
+	if !ok {
+		t.Fatalf("the spec has no schema %s", schema)
+	}
+	for _, field := range jsonFields(value) {
+		if _, ok := found.Properties[field]; !ok || !slices.Contains(found.Required, field) {
+			t.Errorf("%s.%s is not a required field of the spec's", schema, field)
+		}
+	}
+}
+
+func TestAWorkflowsInputsAreTheSpecs(t *testing.T) {
+	s := readSpec(t)
+
+	if got := s.Components.Schemas["Workflow"].Properties["inputs"].Ref; got != "#/components/schemas/WorkflowInputs" {
+		t.Fatalf("Workflow.inputs is %s", got)
+	}
+	fields(t, s, "WorkflowInputs", WorkflowInputs{})
+}
+
+func TestCreateAnalysisIsTheSpecsOperation(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "post", "/v1/analyses", []parameter{{"Idempotency-Key", "header"}}, "202", "AnalysisCreated")
+	fields(t, s, "AnalysisCreated", AnalysisCreated{})
+
+	op := s.Paths["/v1/analyses"]["post"]
+	if got := op.RequestBody.Content["multipart/form-data"].Schema.Ref; got != "#/components/schemas/CreateAnalysisForm" {
+		t.Fatalf("POST /v1/analyses takes multipart/form-data as %q", got)
+	}
+	form := s.Components.Schemas["CreateAnalysisForm"]
+	for _, field := range []string{"image", "workflow", "metadata"} {
+		if _, ok := form.Properties[field]; !ok {
+			t.Errorf("CreateAnalysisForm has no field %s, which the client sends", field)
+		}
+	}
+	for _, field := range []string{"image", "workflow"} {
+		if !slices.Contains(form.Required, field) {
+			t.Errorf("CreateAnalysisForm.%s is not required, and the client always sends it", field)
+		}
+	}
+}
+
+func TestTheAnalysesAreReadByTheSpecsOperations(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "get", "/v1/analyses", []parameter{{"workflow", "query"}, {"limit", "query"}, {"startingAfter", "query"}}, "200", "AnalysisList")
+	fields(t, s, "AnalysisList", analysisList{})
+	if got := s.Components.Schemas["AnalysisList"].Properties["data"].Items.Ref; got != "#/components/schemas/Analysis" {
+		t.Fatalf("AnalysisList.data holds %s", got)
+	}
+	fields(t, s, "Analysis", Analysis{})
+
+	operation(t, s, "get", "/v1/analyses/{id}", []parameter{{"id", "path"}}, "200", "AnalysisDetail")
+	fields(t, s, "AnalysisDetail", Analysis{})
+}
+
+func TestUsageIsTheSpecsOperation(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "get", "/v1/usage", []parameter{{"from", "query"}, {"to", "query"}}, "200", "Usage")
+	fields(t, s, "Usage", Usage{})
+	if got := s.Components.Schemas["Usage"].Properties["days"].Items.Ref; got != "#/components/schemas/UsageDay" {
+		t.Fatalf("Usage.days holds %s", got)
+	}
+	fields(t, s, "UsageDay", UsageDay{})
 }

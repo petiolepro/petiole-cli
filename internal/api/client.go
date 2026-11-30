@@ -24,7 +24,7 @@ const DefaultBaseURL = "https://api.petiole.pro"
 
 const (
 	// maxAttempts is how often a request is sent when the API asks to wait
-	// (429) or fails for a moment (502, 503, 504).
+	// (429 rate_limited) or fails for a moment (502, 503, 504).
 	maxAttempts = 4
 	// maxWait bounds one wait between attempts, whatever Retry-After says.
 	maxWait = 15 * time.Second
@@ -32,9 +32,12 @@ const (
 	maxBody = 4 << 20
 	// pageSize is the most a list returns at once.
 	pageSize = 100
+	// readTimeout bounds a request that sends no image.
+	readTimeout = 30 * time.Second
 )
 
-// Client calls the API with one key.
+// Client calls the API with one key. One client may be used by several
+// goroutines at once.
 type Client struct {
 	// BaseURL is the API's origin, DefaultBaseURL when empty.
 	BaseURL string
@@ -43,18 +46,34 @@ type Client struct {
 	// UserAgent names the caller; the API's edge refuses a client that
 	// names none of its own.
 	UserAgent string
-	// HTTP sends the requests; a client with a 30 s timeout when nil.
+	// HTTP sends the requests; http.DefaultClient when nil. Each request
+	// is bounded by a timeout of its own.
 	HTTP *http.Client
-	// Sleep waits between attempts; time.Sleep when nil.
+	// Sleep waits between attempts; a wait that ends with the context
+	// when nil.
 	Sleep func(time.Duration)
+	// Pace spaces the requests, when not nil.
+	Pace *Pacer
 }
 
-// Workflow is a workflow the key may use, as far as the command line shows
+// Workflow is a workflow the key may use, as far as the command line uses
 // it.
 type Workflow struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Inputs      WorkflowInputs `json:"inputs"`
+}
+
+// WorkflowInputs is what a workflow takes.
+type WorkflowInputs struct {
+	// MimeTypes are the image types it takes, told by an image's first
+	// bytes.
+	MimeTypes []string `json:"mimeTypes"`
+	// MaxSizeBytes is the largest image it takes.
+	MaxSizeBytes int64 `json:"maxSizeBytes"`
+	// RequiresCalibrationPad says whether a photo must show the pad.
+	RequiresCalibrationPad bool `json:"requiresCalibrationPad"`
 }
 
 // workflowList is one page of GET /v1/workflows.
@@ -118,7 +137,7 @@ func (c *Client) Workflows(ctx context.Context) ([]Workflow, error) {
 			query.Set("startingAfter", after)
 		}
 		var page workflowList
-		if err := c.get(ctx, "/v1/workflows", query, &page); err != nil {
+		if err := c.send(ctx, call{method: http.MethodGet, path: "/v1/workflows", query: query}, &page); err != nil {
 			return nil, err
 		}
 		all = append(all, page.Data...)
@@ -129,68 +148,141 @@ func (c *Client) Workflows(ctx context.Context) ([]Workflow, error) {
 	}
 }
 
-// get sends one GET and decodes its JSON answer into out, waiting and
+// call is one request of the API.
+type call struct {
+	method string
+	path   string
+	query  url.Values
+	// body makes the request's body afresh for each attempt, with its
+	// content type; nil for none.
+	body   func() (io.Reader, string)
+	header http.Header
+	// timeout bounds each attempt; readTimeout when 0.
+	timeout time.Duration
+}
+
+// send makes a call and decodes its JSON answer into out, waiting and
 // trying again when the API asks for it.
-func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
+func (c *Client) send(ctx context.Context, request call, out any) error {
 	base := c.BaseURL
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	target := strings.TrimRight(base, "/") + path
-	if len(query) > 0 {
-		target += "?" + query.Encode()
+	target := strings.TrimRight(base, "/") + request.path
+	if len(request.query) > 0 {
+		target += "?" + request.query.Encode()
 	}
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = http.DefaultClient
 	}
-	sleep := c.Sleep
-	if sleep == nil {
-		sleep = time.Sleep
+	timeout := request.timeout
+	if timeout == 0 {
+		timeout = readTimeout
 	}
 
 	for attempt := 1; ; attempt++ {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if c.Pace != nil {
+			if err := c.Pace.Wait(ctx); err != nil {
+				return err
+			}
+		}
+		status, header, body, err := c.attempt(ctx, client, target, request, timeout)
 		if err != nil {
 			return err
 		}
-		request.Header.Set("Authorization", "Bearer "+c.Key)
-		request.Header.Set("Accept", "application/json")
-		if c.UserAgent != "" {
-			request.Header.Set("User-Agent", c.UserAgent)
-		}
-
-		response, err := client.Do(request)
-		if err != nil {
-			return err
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxBody))
-		response.Body.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
+		if status >= 200 && status < 300 {
 			if err := json.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("the API's answer to GET %s is not what this version reads: %w", path, err)
+				return fmt.Errorf("the API's answer to %s %s is not what this version reads: %w", request.method, request.path, err)
 			}
 			return nil
 		}
 
-		apiErr := errorOf(response, body)
-		if !retryable(response.StatusCode) || attempt == maxAttempts {
+		apiErr := errorOf(status, header, body)
+		if !retryable(apiErr) || attempt == maxAttempts {
 			return apiErr
 		}
 		wait := apiErr.RetryAfter
 		if wait <= 0 {
 			wait = time.Duration(attempt) * time.Second
 		}
-		sleep(min(wait, maxWait))
+		wait = min(wait, maxWait)
+		if c.Pace != nil && apiErr.Code == "rate_limited" {
+			// The organisation's requests are used up for now: every
+			// request of this client waits, not this one alone.
+			c.Pace.Hold(wait)
+		}
+		if err := c.wait(ctx, wait); err != nil {
+			return err
+		}
 	}
 }
 
-func retryable(status int) bool {
-	switch status {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+// attempt sends a call once and reads its answer.
+func (c *Client) attempt(ctx context.Context, client *http.Client, target string, request call, timeout time.Duration) (int, http.Header, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var body io.Reader
+	contentType := ""
+	if request.body != nil {
+		body, contentType = request.body()
+	}
+	req, err := http.NewRequestWithContext(ctx, request.method, target, body)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	for name, values := range request.header {
+		req.Header[name] = values
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("Accept", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+
+	response, err := client.Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	if err != nil {
+		return 0, nil, nil, err
+	}
+
+	return response.StatusCode, response.Header, data, nil
+}
+
+func (c *Client) wait(ctx context.Context, d time.Duration) error {
+	if c.Sleep != nil {
+		c.Sleep(d)
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// retryable says whether an answer is one to wait out and send again: the
+// rate limit, a moment's failure, or a repeat that came while the first
+// request with its Idempotency-Key still ran. The day's quota and the
+// organisation's cap on analyses at once are not: they are the caller's
+// to handle.
+func retryable(apiErr *Error) bool {
+	switch apiErr.Status {
+	case http.StatusTooManyRequests:
+		return apiErr.Code == "rate_limited" || apiErr.Code == ""
+	case http.StatusConflict:
+		return apiErr.Code == "idempotency_key_in_use"
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	}
 
@@ -200,9 +292,9 @@ func retryable(status int) bool {
 // errorOf reads the API's problem from an answer that is not a success. An
 // answer that is no problem, as the edge's own page, keeps its status
 // alone.
-func errorOf(response *http.Response, body []byte) *Error {
-	apiErr := &Error{Status: response.StatusCode}
-	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds > 0 {
+func errorOf(status int, header http.Header, body []byte) *Error {
+	apiErr := &Error{Status: status}
+	if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 		apiErr.RetryAfter = time.Duration(seconds) * time.Second
 	}
 	var p problem
@@ -210,7 +302,7 @@ func errorOf(response *http.Response, body []byte) *Error {
 		apiErr.Code, apiErr.Title, apiErr.Detail, apiErr.RequestID = p.Code, p.Title, p.Detail, p.RequestID
 		return apiErr
 	}
-	apiErr.Title = http.StatusText(response.StatusCode)
+	apiErr.Title = http.StatusText(status)
 
 	return apiErr
 }

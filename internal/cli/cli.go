@@ -16,6 +16,7 @@ import (
 
 	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/credentials"
+	"github.com/petiolepro/petiole-cli/internal/run"
 )
 
 const (
@@ -37,6 +38,7 @@ const usage = `petiole measures plants in photos with the Petiole API.
 
 Usage:
   petiole login      keep an API key on this computer
+  petiole measure    measure the photos of this folder, or of the one given
   petiole status     say whose key is kept, and what it may use
   petiole logout     remove the key from this computer
   petiole version    print the version
@@ -61,6 +63,9 @@ type Env struct {
 	// is not a terminal.
 	ReadSecret func(prompt string) (string, error)
 	Version    string
+	// Run makes a measuring run's options; run.Defaults, with requests
+	// paced to the API's limit, when nil.
+	Run func(workflow string) run.Options
 }
 
 // Run runs the command of args and returns its exit code.
@@ -74,6 +79,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return login(ctx, args[1:], env)
 	case "logout":
 		return logout(args[1:], env)
+	case "measure":
+		return measure(ctx, args[1:], env)
 	case "status":
 		return status(ctx, args[1:], env)
 	case "version", "--version", "-v":

@@ -359,7 +359,7 @@ func TestTheCommandItself(t *testing.T) {
 	if code := f.run("version"); code != ExitOK || f.stdout.String() != "petiole 1.2.3\n" {
 		t.Fatalf("version: exit %d %q", code, f.stdout.String())
 	}
-	if code := f.run("measure"); code != ExitUsage || !strings.Contains(f.stderr.String(), `no command "measure"`) {
+	if code := f.run("open"); code != ExitUsage || !strings.Contains(f.stderr.String(), `no command "open"`) {
 		t.Fatalf("an unknown command: exit %d\n%s", code, f.output())
 	}
 	if code := f.run("status", "--yaml"); code != ExitUsage {

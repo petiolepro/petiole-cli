@@ -1,0 +1,517 @@
+// Package run sends a folder's photos as analyses and follows them to
+// their end: a few at a time, inside the API's limits, with every change
+// written to the folder's record as it happens.
+package run
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/petiolepro/petiole-cli/internal/api"
+	"github.com/petiolepro/petiole-cli/internal/folder"
+)
+
+// Options says how a run goes.
+type Options struct {
+	Workflow string
+	// AtOnce bounds the analyses that have not ended, under the
+	// organisation's cap, 10 unless it was raised.
+	AtOnce int
+	// Sending bounds the photos being sent at once.
+	Sending int
+	// Poll is the time between two reads of the statuses.
+	Poll time.Duration
+	// Lag is how long an analysis may be missing from the list, which
+	// trails it by a moment, before it is asked for by its id.
+	Lag time.Duration
+	// Tries is how often a photo is sent in one run when the API cannot
+	// take it for a moment.
+	Tries int
+	// Lost is how long the API may not answer before the run stops.
+	Lost time.Duration
+}
+
+// Defaults are a run's options: 8 analyses at once of the organisation's
+// 10, so its other keys and users are not shut out.
+func Defaults(workflow string) Options {
+	return Options{Workflow: workflow, AtOnce: 8, Sending: 3, Poll: 5 * time.Second, Lag: 45 * time.Second, Tries: 3, Lost: 2 * time.Minute}
+}
+
+// Kind is what happened to a photo.
+type Kind int
+
+const (
+	// Sent: the API accepted the photo as an analysis.
+	Sent Kind = iota
+	// Ended: its analysis ended; Entry.Status says how.
+	Ended
+	// Refused: the API would not take the photo, and would not take it
+	// again.
+	Refused
+	// NotSent: the photo could not be sent in this run, for Reason.
+	NotSent
+)
+
+// Event is a photo's change, as it happens.
+type Event struct {
+	Kind  Kind
+	Rel   string
+	Entry folder.Entry
+	// Reason says why a photo was not sent.
+	Reason string
+}
+
+// Result is how a run ended.
+type Result struct {
+	// Sent counts the photos sent in this run.
+	Sent int
+	// NotSent are the photos that could not be sent, each for a reason
+	// of its own.
+	NotSent []folder.Left
+	// Unsent are the photos the run did not come to: the quota, the key,
+	// the network or an interrupt stopped it first.
+	Unsent []string
+	// Running are the photos whose analysis had not ended when the run
+	// stopped.
+	Running []string
+	// Quota is the API's answer when the day's quota was used up.
+	Quota *api.Error
+	// Err stopped the run early: the key refused, the record not
+	// written, the API lost, or the context done.
+	Err error
+}
+
+// ErrLost: the API did not answer for Options.Lost.
+var ErrLost = errors.New("the API did not answer")
+
+// flight is an analysis that has not ended.
+type flight struct {
+	rel string
+	// recent says it was sent in this run, so the list's first pages
+	// hold it.
+	recent bool
+	since  time.Time
+	asked  time.Time
+}
+
+type outcome struct {
+	send    folder.Send
+	created api.AnalysisCreated
+	bytes   int64
+	at      time.Time
+	err     error
+}
+
+// readError is a photo that could not be read here.
+type readError struct{ err error }
+
+func (e readError) Error() string { return e.err.Error() }
+
+type runner struct {
+	client  *api.Client
+	record  *folder.Record
+	opts    Options
+	report  func(Event)
+	pending []folder.Send
+	tries   map[string]int
+	flights map[string]*flight
+	sending int
+	done    chan outcome
+	// hold is when sending may go on, after the cap or the network
+	// asked to wait.
+	hold      time.Time
+	stopped   bool
+	listWorks bool
+	lastHeard time.Time
+	result    Result
+	// cancelSends ends the photos being sent, when the run stops for an
+	// error: what the API took of them, the next run's same key finds.
+	cancelSends context.CancelFunc
+}
+
+// Run sends plan's photos, follows them and the analyses plan follows to
+// their end, and writes each change to record. It returns when every
+// analysis has ended, or when it cannot go on.
+func Run(ctx context.Context, client *api.Client, record *folder.Record, plan folder.Plan, opts Options, report func(Event)) Result {
+	r := &runner{
+		client:    client,
+		record:    record,
+		opts:      opts,
+		report:    report,
+		pending:   slices.Clone(plan.Send),
+		tries:     map[string]int{},
+		flights:   map[string]*flight{},
+		done:      make(chan outcome),
+		listWorks: true,
+		lastHeard: time.Now(),
+	}
+	for _, follow := range plan.Follow {
+		r.flights[follow.Analysis] = &flight{rel: follow.Rel}
+	}
+	if r.report == nil {
+		r.report = func(Event) {}
+	}
+	sendCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.cancelSends = cancel
+	r.loop(ctx, sendCtx)
+
+	for _, send := range r.pending {
+		r.result.Unsent = append(r.result.Unsent, send.Rel)
+	}
+	for _, f := range r.flights {
+		r.result.Running = append(r.result.Running, f.rel)
+	}
+	slices.Sort(r.result.Running)
+
+	return r.result
+}
+
+func (r *runner) loop(ctx, sendCtx context.Context) {
+	ticker := time.NewTicker(r.opts.Poll)
+	defer ticker.Stop()
+	defer func() {
+		if r.result.Err != nil {
+			r.cancelSends()
+		}
+		r.drain()
+	}()
+	for {
+		r.startSends(sendCtx)
+		if r.sending == 0 && len(r.flights) == 0 && (len(r.pending) == 0 || r.stopped) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			r.stop(ctx.Err())
+			return
+		case o := <-r.done:
+			r.sending--
+			r.took(ctx, o)
+		case <-ticker.C:
+			if len(r.flights) > 0 {
+				r.poll(ctx)
+			}
+			if since := time.Since(r.lastHeard); since > r.opts.Lost {
+				r.stop(fmt.Errorf("%w for %s", ErrLost, since.Round(time.Second)))
+			}
+		}
+		if r.result.Err != nil {
+			return
+		}
+	}
+}
+
+// stop ends the run for err; what is being sent is waited for.
+func (r *runner) stop(err error) {
+	r.stopped = true
+	if r.result.Err == nil {
+		r.result.Err = err
+	}
+}
+
+// drain waits for the photos being sent, and records what they got.
+func (r *runner) drain() {
+	r.stopped = true
+	for r.sending > 0 {
+		o := <-r.done
+		r.sending--
+		r.took(context.Background(), o)
+	}
+}
+
+func (r *runner) startSends(ctx context.Context) {
+	for len(r.pending) > 0 && !r.stopped && time.Now().After(r.hold) &&
+		r.sending < r.opts.Sending && len(r.flights)+r.sending < r.opts.AtOnce {
+		send := r.pending[0]
+		r.pending = r.pending[1:]
+		r.sending++
+		go func() { r.done <- r.send(ctx, send) }()
+	}
+}
+
+// IdempotencyKey is a photo's key for one attempt: a send repeated before
+// it was recorded, by a retry or by the next run, answers the analysis
+// the first made, and is counted once.
+func IdempotencyKey(rel, digest string, attempt int) string {
+	sum := sha256.Sum256([]byte(rel + "\n" + digest + "\n" + strconv.Itoa(attempt)))
+	return "petiole-cli-" + hex.EncodeToString(sum[:])[:48]
+}
+
+// metadataFile bounds the path kept with an analysis, inside the API's
+// 4096 bytes of metadata.
+const metadataFile = 1000
+
+// send sends one photo. It runs on its own goroutine and changes nothing
+// of the runner's.
+func (r *runner) send(ctx context.Context, send folder.Send) outcome {
+	data, err := os.ReadFile(send.Path)
+	if err != nil {
+		return outcome{send: send, err: readError{err}}
+	}
+	// What is sent is what is recorded, if the photo changed since the
+	// check.
+	sum := sha256.Sum256(data)
+	send.SHA256 = hex.EncodeToString(sum[:])
+	file := send.Rel
+	if len(file) > metadataFile {
+		file = file[:metadataFile]
+	}
+	created, err := r.client.CreateAnalysis(ctx, api.NewAnalysis{
+		Workflow:       r.opts.Workflow,
+		Image:          api.Image{Name: filepath.Base(send.Path), Type: send.Type, Data: data},
+		Metadata:       map[string]string{"file": file},
+		IdempotencyKey: IdempotencyKey(send.Rel, send.SHA256, send.Attempt),
+	})
+
+	return outcome{send: send, created: created, bytes: int64(len(data)), at: time.Now(), err: err}
+}
+
+// heard notes that the API answered, if err is none or the API's own.
+func (r *runner) heard(err error) {
+	var apiErr *api.Error
+	if err == nil || errors.As(err, &apiErr) {
+		r.lastHeard = time.Now()
+	}
+}
+
+// took records what a send got.
+func (r *runner) took(ctx context.Context, o outcome) {
+	send := o.send
+	r.heard(o.err)
+	entry := &folder.Entry{
+		SHA256:  send.SHA256,
+		Bytes:   send.Size,
+		ModTime: send.ModTime.UTC().Format(time.RFC3339Nano),
+		Attempt: send.Attempt,
+	}
+	if o.err == nil {
+		entry.Bytes = o.bytes
+		entry.Analysis = o.created.ID
+		entry.Status = o.created.Status
+		entry.SentAt = o.at.UTC().Format(time.RFC3339)
+		entry.CreatedAt = o.created.CreatedAt
+		r.record.Photos[send.Rel] = entry
+		r.flights[o.created.ID] = &flight{rel: send.Rel, recent: true, since: time.Now()}
+		r.result.Sent++
+		r.save()
+		r.report(Event{Kind: Sent, Rel: send.Rel, Entry: *entry})
+		return
+	}
+
+	var apiErr *api.Error
+	var unread readError
+	switch {
+	case errors.As(o.err, &unread):
+		r.notSent(send.Rel, "could not be read: "+unread.Error())
+	case ctx.Err() != nil || errors.Is(o.err, context.Canceled):
+		r.pending = append([]folder.Send{send}, r.pending...)
+	case !errors.As(o.err, &apiErr):
+		r.later(send, o.err.Error())
+	case apiErr.Code == "quota_exceeded":
+		r.pending = append([]folder.Send{send}, r.pending...)
+		r.result.Quota = apiErr
+		r.stopped = true
+	case apiErr.Code == "concurrency_limit_exceeded":
+		// The organisation's other keys and users run analyses too.
+		r.pending = append([]folder.Send{send}, r.pending...)
+		wait := apiErr.RetryAfter
+		if wait <= 0 {
+			wait = 10 * time.Second
+		}
+		r.hold = time.Now().Add(wait)
+	case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden:
+		r.pending = append([]folder.Send{send}, r.pending...)
+		r.stop(apiErr)
+	case apiErr.Code == "idempotency_key_mismatch":
+		// Another request was made with this attempt's key: the next run
+		// sends with the next.
+		if old := r.record.Photos[send.Rel]; old != nil && old.SHA256 == send.SHA256 {
+			kept := *old
+			kept.Attempt = send.Attempt
+			entry = &kept
+		}
+		r.record.Photos[send.Rel] = entry
+		r.save()
+		r.notSent(send.Rel, explain(apiErr))
+	case apiErr.Status >= 400 && apiErr.Status < 500:
+		entry.Status = folder.StatusRefused
+		entry.Code = apiErr.Code
+		entry.Reason = apiErr.Detail
+		if entry.Reason == "" {
+			entry.Reason = apiErr.Title
+		}
+		r.record.Photos[send.Rel] = entry
+		r.save()
+		r.report(Event{Kind: Refused, Rel: send.Rel, Entry: *entry})
+	default:
+		r.later(send, explain(apiErr))
+	}
+}
+
+// later puts a photo the API could not take for a moment back at the end
+// of the queue, and holds sending a while; after Tries, it is not sent.
+func (r *runner) later(send folder.Send, reason string) {
+	r.tries[send.Rel]++
+	if r.tries[send.Rel] >= r.opts.Tries {
+		r.notSent(send.Rel, "could not be sent: "+reason)
+		return
+	}
+	r.pending = append(r.pending, send)
+	r.hold = time.Now().Add(time.Duration(r.tries[send.Rel]) * r.opts.Poll)
+}
+
+func (r *runner) notSent(rel, reason string) {
+	r.result.NotSent = append(r.result.NotSent, folder.Left{Rel: rel, Reason: reason})
+	r.report(Event{Kind: NotSent, Rel: rel, Reason: reason})
+}
+
+// listPages bounds the pages of the list read in one poll.
+const listPages = 5
+
+// poll reads the statuses of the analyses that have not ended: from the
+// list of the organisation's analyses, newest first, a page of 100 in
+// one request; and one by one those the list has not shown, once it has
+// had time to, and those of an earlier run, which may be far down it.
+func (r *runner) poll(ctx context.Context) {
+	found := map[string]api.Analysis{}
+	oldest := ""
+	for id, f := range r.flights {
+		if f.recent && (oldest == "" || id < oldest) {
+			oldest = id
+		}
+	}
+	if r.listWorks && oldest != "" {
+		after := ""
+		for range listPages {
+			page, err := r.client.Analyses(ctx, r.opts.Workflow, after)
+			r.heard(err)
+			if err != nil {
+				var apiErr *api.Error
+				if errors.As(err, &apiErr) {
+					switch apiErr.Status {
+					case http.StatusUnauthorized, http.StatusForbidden:
+						r.stop(apiErr)
+						return
+					case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+						r.listWorks = false
+					}
+				}
+				break
+			}
+			for _, analysis := range page.Analyses {
+				if r.flights[analysis.ID] != nil {
+					found[analysis.ID] = analysis
+				}
+			}
+			if !page.HasMore || len(page.Analyses) == 0 || len(found) == len(r.flights) {
+				break
+			}
+			after = page.Analyses[len(page.Analyses)-1].ID
+			if after <= oldest {
+				break
+			}
+		}
+	}
+
+	ids := make([]string, 0, len(r.flights))
+	for id := range r.flights {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	now := time.Now()
+	for _, id := range ids {
+		f := r.flights[id]
+		if _, ok := found[id]; ok {
+			continue
+		}
+		if f.recent && r.listWorks && (now.Sub(f.since) < r.opts.Lag || now.Sub(f.asked) < r.opts.Lag/2) {
+			continue
+		}
+		if !f.recent && now.Sub(f.asked) < r.opts.Lag/2 {
+			continue
+		}
+		f.asked = now
+		analysis, err := r.client.Analysis(ctx, id)
+		r.heard(err)
+		var apiErr *api.Error
+		switch {
+		case err == nil:
+			found[id] = analysis
+		case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
+			found[id] = api.Analysis{ID: id, Status: folder.StatusFailed, Final: true, Code: "not_found", Reason: "The API no longer has this analysis."}
+		case errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden):
+			r.stop(apiErr)
+			return
+		}
+	}
+
+	for _, id := range ids {
+		if analysis, ok := found[id]; ok {
+			r.update(id, analysis)
+		}
+	}
+}
+
+// update records an analysis's status, and its end.
+func (r *runner) update(id string, analysis api.Analysis) {
+	f := r.flights[id]
+	entry := r.record.Photos[f.rel]
+	if entry == nil || entry.Analysis != id {
+		delete(r.flights, id)
+		return
+	}
+	changed := false
+	set := func(field *string, value string) {
+		if value != "" && *field != value {
+			*field = value
+			changed = true
+		}
+	}
+	set(&entry.Status, analysis.Status)
+	set(&entry.QueuedAt, analysis.QueuedAt)
+	set(&entry.StartedAt, analysis.StartedAt)
+	set(&entry.FinishedAt, analysis.FinishedAt)
+	if analysis.Final {
+		entry.Code = analysis.Code
+		entry.Reason = analysis.Reason
+		delete(r.flights, id)
+	}
+	if changed || analysis.Final {
+		r.save()
+	}
+	if analysis.Final {
+		r.report(Event{Kind: Ended, Rel: f.rel, Entry: *entry})
+	}
+}
+
+func (r *runner) save() {
+	if err := r.record.Save(); err != nil {
+		r.stop(fmt.Errorf("%s could not be written: %w", r.record.Path(), err))
+	}
+}
+
+// explain says an answer of the API in words.
+func explain(apiErr *api.Error) string {
+	text := apiErr.Code
+	if text == "" {
+		text = strconv.Itoa(apiErr.Status)
+	}
+	if apiErr.Detail != "" {
+		return text + ": " + apiErr.Detail
+	}
+	if apiErr.Title != "" {
+		return text + ": " + apiErr.Title
+	}
+
+	return text
+}
