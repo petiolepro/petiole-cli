@@ -51,7 +51,7 @@ One binary, for Windows, macOS and Linux.
 
 ## Status
 
-Before its first release: binaries to download, a Homebrew formula and a `winget` manifest are to come.
+Before its first release: binaries to download, a Homebrew formula, a Scoop manifest and a `winget` manifest are to come.
 
 Every change is tested on Windows, macOS and Linux, the system's credential store included. The live view and the prompt for the key are the newest part on macOS and Windows: if the view does not look right in your terminal, `petiole measure --plain` gives plain lines, and `petiole login --with-key < key.txt` takes the key without the prompt. Either way, [tell us](#issues).
 
