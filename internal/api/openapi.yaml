@@ -2224,14 +2224,9 @@ components:
       - result
       title: Analysis
       description: |-
-        The public projection of the status document, in the API's words: the
-        job is an analysis, the job id is its id, and the profile is the workflow
-        (M14-T2). It leaves out what is the platform's own: the tenant and the
-        consumer, the execution, the image digest and the retained files.
-
-        The field descriptions are the API's documentation (openapi.yaml of
-        services/petiole-api), written for its readers. The schema is the one the
-        API serialises, so object, which has a default, is required in it.
+        An image run through a workflow: where it stands and, once it
+        succeeded, where its result went. The schema is the one the API
+        serialises, so object, which has a default, is required in it.
     AnalysisCreated:
       properties:
         id:
@@ -4027,7 +4022,7 @@ components:
       - checkedAt
       title: ModelStatus
       description: |-
-        Whether a model can answer now (M14-T7). Asking wakes a model that
+        Whether a model can answer now. Asking wakes a model that
         is not running.
     NewWebhookSecret:
       properties:
