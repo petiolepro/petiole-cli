@@ -122,7 +122,7 @@ func TestARunOf100IsFollowedLiveFromStartToEnd(t *testing.T) {
 	}
 	b.screen.press(tui.KeyEnter)
 	b.screen.waitFor("Table  the last")
-	done := b.screen.waitFor("Done. Petiole/results.csv: 100 photos measured, 100 leaves; 1 not measured: 1 no_markers.")
+	done := b.screen.waitFor("Done. " + filepath.Join("Petiole", "results.csv") + ": 100 photos measured, 100 leaves; 1 not measured: 1 no_markers.")
 	for _, want := range []string{"100 measured  1 not measured", "q leave   f what was not measured"} {
 		if !strings.Contains(done, want) {
 			t.Errorf("the last frame lacks %q:\n%s", want, done)
@@ -168,7 +168,7 @@ func TestStoppingTheRunKeepsWhatWasMeasured(t *testing.T) {
 	b.screen.waitFor("20 measured")
 	b.screen.press('q')
 	code := <-exit
-	if last := b.screen.last(); !strings.Contains(last, "Stopped. Petiole/results.csv: 20 photos measured") {
+	if last := b.screen.last(); !strings.Contains(last, "Stopped. "+filepath.Join("Petiole", "results.csv")+": 20 photos measured") {
 		t.Fatalf("the last frame is:\n%s", last)
 	}
 
