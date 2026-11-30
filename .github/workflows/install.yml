@@ -24,7 +24,22 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: brew install petiolepro/tap/petiole
-        run: brew install petiolepro/tap/petiole
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # The tap takes a release's formula within the hour. Until it
+          # has, the release's own formula is installed from a tap made
+          # here, so the formula and the binary are checked all the same.
+          tap="$(curl -fsSL https://raw.githubusercontent.com/petiolepro/homebrew-tap/HEAD/Formula/petiole.rb || true)"
+          if echo "$tap" | grep -q "version \"${VERSION#v}\""; then
+            brew install petiolepro/tap/petiole
+          else
+            echo "::warning::petiolepro/homebrew-tap has no formula of ${VERSION#v} yet: the release's own is installed."
+            brew tap-new --no-git local/release
+            curl -fsSL -o "$(brew --repository local/release)/Formula/petiole.rb" \
+              "https://github.com/petiolepro/petiole-cli/releases/download/$VERSION/petiole.rb"
+            brew install local/release/petiole
+          fi
       - name: The version is the release's
         run: |
           petiole version

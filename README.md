@@ -41,17 +41,20 @@ The leaves are drawn on the photos in /home/me/trial-2026-05/Petiole/marked.
 
 ## Install
 
-There is no release yet. With [Go](https://go.dev/dl/) 1.27 or later:
+In one line:
 
-```
-go install github.com/petiolepro/petiole-cli/cmd/petiole@latest
-```
+| System | |
+| --- | --- |
+| macOS and Linux, with [Homebrew](https://brew.sh) | `brew install petiolepro/tap/petiole` |
+| Windows, with [Scoop](https://scoop.sh) | `scoop install https://github.com/petiolepro/petiole-cli/releases/latest/download/petiole.json` |
+| Any system | the archive for yours from the [latest release](https://github.com/petiolepro/petiole-cli/releases/latest), checked against its `SHA256SUMS`: the binary in it is the whole of petiole |
+| From the source, with [Go](https://go.dev/dl/) 1.27 or later | `go install github.com/petiolepro/petiole-cli/cmd/petiole@latest` |
 
-One binary, for Windows, macOS and Linux.
+`brew upgrade petiole` and `scoop update petiole` bring a new release. One binary, for Windows, macOS and Linux, on Intel and ARM. It is not signed: installed by Homebrew or Scoop it runs as it is; downloaded in a browser, macOS asks before running it, and Windows may warn.
 
 ## Status
 
-Before its first release: binaries to download, a Homebrew formula, a Scoop manifest and a `winget` manifest are to come.
+The first release is 0.1.0: binaries for Windows, macOS and Linux, Homebrew and Scoop. `winget` is to come.
 
 Every change is tested on Windows, macOS and Linux, the system's credential store included. The live view and the prompt for the key are the newest part on macOS and Windows: if the view does not look right in your terminal, `petiole measure --plain` gives plain lines, and `petiole login --with-key < key.txt` takes the key without the prompt. Either way, [tell us](#issues).
 
