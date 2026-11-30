@@ -43,6 +43,10 @@ func (b *bench) waitUntil(ok func(*fakeAPI) bool) {
 func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 	b := newBench(t)
 	b.photos(300, "")
+	// Nothing moves on until the terminal is closed: followed, a batch
+	// would otherwise end photos between its start and the closing, as many
+	// as a slow runner's reads let it.
+	b.api.do(func(f *fakeAPI) { f.paused = true })
 	ctx, close := context.WithCancel(context.Background())
 	go func() {
 		// Closed once the record says the batch started.
@@ -71,6 +75,7 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 	}
 
 	// The platform runs it while the terminal is closed.
+	b.api.do(func(f *fakeAPI) { f.paused = false })
 	b.api.finishBatches()
 
 	b.measureCode = b.command(context.Background(), "status")
