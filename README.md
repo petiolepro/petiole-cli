@@ -2,7 +2,7 @@
 
 The command line of the [Petiole API](https://platform.petiole.pro/docs/en/home): measure plants in photos from a terminal.
 
-It keeps your API key, and measures the leaf area in a folder of photos: it checks the folder, sends the photos as batches of `leaf_area_v1` that the platform runs whether the terminal stays open or not, follows them to their end, and writes beside the photos a table of their leaves and the photos with their leaves drawn. What was sent is recorded, so the next run sends only what is new. What comes next is in [docs/tickets.md](docs/tickets.md).
+It keeps your API key, and measures the leaf area in a folder of photos: it checks the folder, sends the photos as batches of `leaf_area_v1` that the platform runs whether the terminal stays open or not, follows them to their end, and writes beside the photos a table of their leaves and the photos with their leaves drawn. What was sent is recorded, so the next run sends only what is new.
 
 You need an API key of the Petiole Platform. Access is by invitation for now: [ask for access](https://petiole.pro/company/contact/).
 
@@ -45,6 +45,12 @@ go install github.com/petiolepro/petiole-cli/cmd/petiole@latest
 ```
 
 One binary, for Windows, macOS and Linux.
+
+## Status
+
+Before its first release: binaries to download, a Homebrew formula and a `winget` manifest are to come.
+
+Every change is tested on Windows, macOS and Linux, the system's credential store included. The live view and the prompt for the key are the newest part on macOS and Windows: if the view does not look right in your terminal, `petiole measure --plain` gives plain lines, and `petiole login --with-key < key.txt` takes the key without the prompt. Either way, [tell us](#issues).
 
 ## Commands
 
@@ -113,29 +119,17 @@ q stop   f what was not measured   o open the folder of results
 - **A batch that stops.** When more than half of the first 50 photos of a batch cannot be measured, as when they do not show the calibration pad, the batch stops, and the photos after them are not run and cost nothing. They are not sent again by the next run, which would stop the same way, until `petiole measure --again` asks for them.
 - **The day's limit.** An organisation's batches may start 5,000 photos a day, UTC, unless it was raised. A key can read its own analyses of today, not its organisation's limit nor what its other keys used, so the check counts the key's own against 5,000, or the number `--daily-limit` gives, and sends only what is left; the rest wait for the next day. A batch that cannot start because the day's are used up waits, its photos put, for the next run to start it within a day of its making.
 - **An API without batches** takes each photo as an analysis of its own, up to 8 at once of the 10 an organisation may have, within its 500 analyses a day; each with an `Idempotency-Key` of its path, its content and its attempt.
-- **What is recorded.** `Petiole/sent.json` beside the photos: each photo's content digest, its analysis and how it ended. The next run sends the new photos, those changed since, and those whose analysis failed; it follows the analyses still running, and leaves alone what was measured, or ended without a measurement, as a photo without the calibration pad does. The record is the folder runner's (`scripts/measure_folder.py` of the first bet), so a folder it measured goes on here.
+- **What is recorded.** `Petiole/sent.json` beside the photos: each photo's content digest, its analysis and how it ended. The next run sends the new photos, those changed since, and those whose analysis failed; it follows the analyses still running, and leaves alone what was measured, or ended without a measurement, as a photo without the calibration pad does. The record is the one Petiole's earlier folder runner, `measure_folder.py`, keeps, so a folder it measured goes on here.
 - **What is written.** `Petiole/results.csv`, whole, after every run: a row a leaf, the file's path first, then the leaf's number on the photo, its area in cm², its perimeter in cm, the photo's scale in pixels to the cm, the detection's confidence, `measured`, and the analysis; and a row for every photo or image not measured, `not_measured` with why, such as `no_markers: The photo does not show the calibration pad.` The scale is derived: the square root of the leaf's outline in the photo's pixels over its area in cm². `Petiole/marked/` holds each measured photo the right way up, at most 2,000 pixels a side, with each leaf outlined and numbered as in the table. The last line of a run says how many photos were measured, how many not, and why.
 - **The results.** Each is read as its analysis ends, and its leaves are kept in the record, so the table is written again without asking the API, which keeps a result 30 days. A marked photo deleted is drawn again by the next run while its result is kept.
 - **Stopping.** Ctrl-C stops the sending. The analyses already sent go on running on the platform, and the next run follows them.
 - **Exit codes.** `0` when every photo sent has ended, measured or not; `1` when some failed, were not sent, still run, or their result could not be read.
 
-## Development
+## Issues
 
-```
-go test ./...
-go vet ./...
-go build ./cmd/petiole
-```
+Something wrong, or missing? [Open an issue](https://github.com/petiolepro/petiole-cli/issues) with what you ran, what it said, and your system. Leave your key out of it: its last four characters, as `petiole status` shows them, are enough. A security problem goes to us [privately](https://petiole.pro/company/contact/), not in an issue.
 
-- `internal/api` is the part of the API the command calls, written by hand over `net/http`: the workflows, the analyses, the batches and their uploads, the results and the usage. `internal/api/openapi.yaml` is the API's public description at the release it was written for, and `contract_test.go` checks every path, parameter and field the client uses against it. To move to a newer release, replace the file and run the tests.
-- `internal/credentials` keeps the key.
-- `internal/folder` is a folder of photos: the check of its files, the record of what was sent, the plan of what to send now, the table and the marked photos. It decodes, turns, shrinks and draws on the photos with the standard library alone.
-- `internal/run` sends the photos, follows their analyses to the end and reads their results, writing each change to the record.
-- `internal/tui` is the live view: a model drawn as lines of text for a given size, tested without a terminal, and `Terminal`, which draws it on a real one with escape sequences over `golang.org/x/term` (and, on Windows, the console's own mode). No library of terminal interfaces is used.
-- `internal/cli/testdata/fixtures` is a folder of six files, with the results the fake API gives them (`fixtures.json`) and the table they must give (`fixtures-expected.csv`), worked out by hand.
-- `internal/cli` is the commands; everything they touch comes in through `cli.Env`, so they are tested without a terminal, a network or a keychain.
-- `PETIOLE_API_URL` points the command at a mock of the API on this computer (`http://127.0.0.1:<port>`). A key is sent over `https` only, or to this computer itself.
-- `cmd/petiole/main_test.go` runs the binary itself, `login`, `status` and `logout`, against such a mock and with the system's real credential store. It writes to that store, so it is skipped unless `PETIOLE_TEST_SYSTEM_STORE` names where the key should go: `PETIOLE_TEST_SYSTEM_STORE=keychain go test ./cmd/petiole`, or `=file` on a computer with no store. The key is kept under the mock's address, never production's, and removed at the end. The CI runs it on Windows, macOS and Linux.
+The command line is made by the Petiole team, and pull requests are not taken: an issue is the way to tell us.
 
 ## Licence
 

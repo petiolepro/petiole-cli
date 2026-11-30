@@ -394,7 +394,7 @@ func TestTheStatusesAreReadOneByOneWithoutTheList(t *testing.T) {
 	b.expect(ExitOK, "Done: 3 sent; 3 measured.")
 }
 
-// A folder that the folder runner of the first bet measured goes on with
+// A folder that the earlier folder runner measured goes on with
 // the command, which reads its record.
 func TestTheFolderRunnersRecordIsRead(t *testing.T) {
 	b := newBench(t)

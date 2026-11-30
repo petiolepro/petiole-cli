@@ -22,8 +22,8 @@ func write(t *testing.T, root, rel, content string) string {
 	return path
 }
 
-// Sniff tells JPEG, PNG and HEIC as the API does (profiles.sniff of
-// petiole-api), so the check and the API agree.
+// Sniff tells JPEG, PNG and HEIC as the API does, by their first bytes,
+// so the check and the API agree.
 func TestSniffTellsTypesAsTheAPIDoes(t *testing.T) {
 	for head, want := range map[string]string{
 		"\xff\xd8\xff\xe0\x00\x10JFIF":        "image/jpeg",

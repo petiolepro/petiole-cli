@@ -11,8 +11,8 @@ import (
 // RecordName is the record of what was sent, in Out.
 const RecordName = "sent.json"
 
-// recordVersion is the record's format. It is the folder runner's
-// (petiole-content's scripts/measure_folder.py), so a folder it measured
+// recordVersion is the record's format. It is the earlier folder runner's
+// (measure_folder.py), so a folder it measured
 // goes on with the command line, and the other way round.
 const recordVersion = 1
 
