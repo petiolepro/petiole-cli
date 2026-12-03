@@ -281,18 +281,24 @@ func sentence(summary string) string {
 }
 
 // parseArgs parses a command's flags, which may come before or after its
-// arguments, and refuses more arguments than it takes.
+// arguments, and refuses more arguments than it takes. After --, every
+// word is an argument, whatever it begins with: a folder named -old.
 func parseArgs(env Env, set *flag.FlagSet, args []string, most int) ([]string, bool) {
 	var positional []string
 	for {
 		if err := set.Parse(args); err != nil {
 			return nil, false
 		}
-		if set.NArg() == 0 {
+		rest := set.Args()
+		if len(rest) == 0 {
 			break
 		}
-		positional = append(positional, set.Arg(0))
-		args = set.Args()[1:]
+		if parsed := len(args) - len(rest); parsed > 0 && args[parsed-1] == "--" {
+			positional = append(positional, rest...)
+			break
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
 	}
 	if len(positional) > most {
 		fmt.Fprintf(env.Stderr, "petiole %s: %q is not expected.\n", set.Name(), positional[most])

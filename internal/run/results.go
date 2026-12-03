@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"path/filepath"
 
 	"github.com/petiolepro/petiole-cli/internal/api"
@@ -18,9 +17,8 @@ import (
 func (r *runner) collect(ctx context.Context, job collect) collected {
 	out := collected{collect: job}
 	result, err := r.client.AnalysisResult(ctx, job.analysis)
-	var apiErr *api.Error
 	switch {
-	case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
+	case api.Missing(err):
 		out.gone = true
 		return out
 	case err != nil:

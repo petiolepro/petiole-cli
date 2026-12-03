@@ -348,3 +348,38 @@ func TestTheBatchesAreTheSpecsOperations(t *testing.T) {
 		t.Fatalf("a batch takes %d photos in the spec, and %d in the client", most, MaxBatchItems)
 	}
 }
+
+// The codes the client acts on are codes the spec's problem can carry: a
+// code renamed by the API fails here, when its spec is pinned, and not in
+// a run that no longer knows a quota from a failure.
+func TestTheCodesTheClientActsOnAreTheSpecs(t *testing.T) {
+	data, err := os.ReadFile("openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Components struct {
+			Schemas struct {
+				Problem struct {
+					Properties struct {
+						Code struct {
+							Codes []string `yaml:"x-extensible-enum"`
+						} `yaml:"code"`
+					} `yaml:"properties"`
+				} `yaml:"Problem"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	codes := s.Components.Schemas.Problem.Properties.Code.Codes
+	if len(codes) == 0 {
+		t.Fatal("the spec's Problem.code lists no codes")
+	}
+	for _, code := range []string{CodeRateLimited, CodeQuotaExceeded, CodeConcurrencyLimit, CodeBatchExpired, CodeIdempotencyKeyInUse, CodeIdempotencyKeyMismatch, CodeNotFound} {
+		if !slices.Contains(codes, code) {
+			t.Errorf("%s is not a code of the spec's: %v", code, codes)
+		}
+	}
+}

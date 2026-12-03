@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -367,5 +368,69 @@ func TestTheCommandItself(t *testing.T) {
 	}
 	if code := f.run("logout", "now"); code != ExitUsage || !strings.Contains(f.stderr.String(), `"now" is not expected`) {
 		t.Fatalf("an argument too many: exit %d\n%s", code, f.output())
+	}
+}
+
+// -h after a command is its usage, asked for: what petiole help says of
+// it, on stdout, and no error. A flag that is none is still one.
+func TestHelpAfterACommandIsItsUsage(t *testing.T) {
+	f := newFixture(t)
+	if code := f.run("help", "measure"); code != ExitOK {
+		t.Fatalf("help measure: exit %d", code)
+	}
+	want := f.stdout.String()
+
+	for _, args := range [][]string{{"measure", "--help"}, {"measure", "-h"}, {"measure", "--dry-run", "-help", "photos"}} {
+		if code := f.run(args...); code != ExitOK || f.stdout.String() != want || f.stderr.Len() != 0 {
+			t.Errorf("petiole %s: exit %d\nstdout:\n%s\nstderr:\n%s", strings.Join(args, " "), code, f.stdout.String(), f.stderr.String())
+		}
+	}
+	for _, command := range Commands() {
+		if command.Name == "" {
+			continue
+		}
+		if code := f.run(command.Name, "--help"); code != ExitOK || !strings.HasPrefix(f.stdout.String(), "Usage: petiole "+command.Name) || f.stderr.Len() != 0 {
+			t.Errorf("petiole %s --help: exit %d\nstdout:\n%s\nstderr:\n%s", command.Name, code, f.stdout.String(), f.stderr.String())
+		}
+	}
+	if f.calls != 0 {
+		t.Errorf("asking for a usage made %d calls of the API", f.calls)
+	}
+	if code := f.run("measure", "--halp"); code != ExitUsage || f.stdout.Len() != 0 {
+		t.Errorf("petiole measure --halp: exit %d, stdout %q", code, f.stdout.String())
+	}
+}
+
+// After --, every word is an argument, whatever it begins with.
+func TestAfterTwoDashesEveryWordIsAnArgument(t *testing.T) {
+	f := newFixture(t)
+
+	if code := f.run("measure", "--dry-run", "--", "-old"); code != ExitUsage || !strings.Contains(f.stderr.String(), "no folder or photo at -old.") {
+		t.Errorf("measure -- -old: exit %d, stderr %q", code, f.stderr.String())
+	}
+	if code := f.run("measure", "--", "-h"); code != ExitUsage || !strings.Contains(f.stderr.String(), "no folder or photo at -h.") {
+		t.Errorf("measure -- -h: exit %d, stderr %q", code, f.stderr.String())
+	}
+	if code := f.run("status", "--", "-a", "-b"); code != ExitUsage || !strings.Contains(f.stderr.String(), `petiole status: "-b" is not expected.`) {
+		t.Errorf("status -- -a -b: exit %d, stderr %q", code, f.stderr.String())
+	}
+}
+
+// What stopped a run is said with what the run was doing, and an error
+// that is not the API's in its own words, not as a network's.
+func TestWhatStoppedARunIsSaidInItsOwnWords(t *testing.T) {
+	const origin = "https://api.petiole.pro"
+	refused := &api.Error{Status: 500, Code: "internal_error", Detail: "Why."}
+	for _, testCase := range []struct {
+		err  error
+		want string
+	}{
+		{refused, "The API answered 500 internal_error: Why."},
+		{fmt.Errorf("batch bat_1: it could not be started for 2m0s: %w", refused), "Batch bat_1: it could not be started for 2m0s. The API answered 500 internal_error: Why."},
+		{errors.New("/photos/Petiole/sent.json could not be written: no space left on device"), "/photos/Petiole/sent.json could not be written: no space left on device"},
+	} {
+		if got := stopWords(testCase.err, origin); got != testCase.want {
+			t.Errorf("stopWords(%v) = %q, want %q", testCase.err, got, testCase.want)
+		}
 	}
 }

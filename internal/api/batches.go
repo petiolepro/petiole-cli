@@ -32,11 +32,6 @@ type Batch struct {
 	EndedAt   string      `json:"endedAt"`
 }
 
-// Final says no item of the batch will run, or run again.
-func (b Batch) Final() bool {
-	return b.Status == "ended" || b.Status == "cancelled" || b.Status == "expired"
-}
-
 // BatchCounts is a batch's items by where they stand.
 type BatchCounts struct {
 	Total     int `json:"total"`

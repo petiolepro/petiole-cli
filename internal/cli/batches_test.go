@@ -230,3 +230,61 @@ func TestAPhotoDeepInFoldersIsMeasuredInABatch(t *testing.T) {
 		t.Fatalf("the deep photo is recorded %+v", entry)
 	}
 }
+
+// An API that has batches and cannot say so for a moment is not taken
+// for one without them: nothing is sent alone, against the day's
+// analyses, and the command says what the API answered.
+func TestAnAPIThatCannotSayItHasBatchesIsSentNothing(t *testing.T) {
+	b := newBench(t)
+	b.photos(3, "")
+	b.api.batchesDown = true
+
+	b.measureCode = b.measure(context.Background())
+
+	b.expect(ExitFailed, "petiole measure: The API answered 503 service_unavailable: Try again in a moment.")
+	if len(b.api.analyses) != 0 || len(b.api.batches) != 0 || b.api.puts != 0 {
+		t.Fatalf("%d analyses, %d batches, %d photos put", len(b.api.analyses), len(b.api.batches), b.api.puts)
+	}
+	if _, err := os.Stat(folder.RecordPath(b.dir)); !os.IsNotExist(err) {
+		t.Fatalf("a record was written of a run that sent nothing: %v", err)
+	}
+
+	b.api.batchesDown = false
+	b.measureCode = b.measure(context.Background())
+	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area_v1", "results.csv: 3 photos measured, 3 leaves.")
+}
+
+// A folder sent with a key of another organisation: this key's API has
+// not its batch. The run stops and says what to do, sends nothing in its
+// place, and keeps the record for the key that made the batch.
+func TestAFolderSentWithAnotherOrganisationsKeyIsNotFollowedNorSentAgain(t *testing.T) {
+	b := newBench(t)
+	b.photos(5, "")
+	b.api.batchQuota = 0
+	b.measureCode = b.measure(context.Background())
+	if statuses := b.api.batchStatuses(); b.measureCode != ExitFailed || !slices.Equal(statuses, []string{"uploading"}) {
+		t.Fatalf("exit %d, batches %v:\n%s", b.measureCode, statuses, b.output())
+	}
+	before, err := os.ReadFile(folder.RecordPath(b.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other organisation's API: it has none of this folder's batches.
+	b.api.do(func(f *fakeAPI) { f.batches, f.batchQuota, f.puts = map[string]*fakeBatch{}, 5000, 0 })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	b.measureCode = b.measure(ctx)
+
+	if ctx.Err() != nil {
+		t.Fatalf("the run never ended:\n%s", b.output())
+	}
+	b.expect(ExitFailed, "petiole measure: the API has no batch bat_00000000000000000000000001 for this key: the folder was sent with a key of another organisation.",
+		"or move "+folder.RecordPath(b.dir)+" away")
+	if len(b.api.batches) != 0 || b.api.puts != 0 || len(b.api.analyses) != 0 {
+		t.Fatalf("%d batches made, %d photos put, %d analyses", len(b.api.batches), b.api.puts, len(b.api.analyses))
+	}
+	if after, _ := os.ReadFile(folder.RecordPath(b.dir)); string(after) != string(before) {
+		t.Fatalf("the record changed:\n%s", after)
+	}
+}

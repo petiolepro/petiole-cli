@@ -82,7 +82,7 @@ func (r *Record) Plan(check Check, again bool) Plan {
 		} else {
 			var err error
 			if digest, err = Digest(photo.Path); err != nil {
-				plan.Unread = append(plan.Unread, Left{Rel: photo.Rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
+				plan.Unread = append(plan.Unread, Left{Rel: photo.Rel, Code: CodeUnreadable, Reason: "could not be read: " + ReasonOf(err)})
 				continue
 			}
 		}
@@ -104,7 +104,7 @@ func (r *Record) Plan(check Check, again bool) Plan {
 			case entry.Running() && entry.Batch != "":
 				// A batch not started within a day has expired: its photos
 				// are sent again.
-				if batch := r.Batches[entry.Batch]; batch == nil || batch.Status == "expired" {
+				if batch := r.Batches[entry.Batch]; batch == nil || batch.Status == BatchExpired {
 					break
 				}
 				follow := batches[entry.Batch]
