@@ -2,11 +2,15 @@ package run
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -15,16 +19,25 @@ import (
 	"github.com/petiolepro/petiole-cli/internal/folder"
 )
 
-func TestTheIdempotencyKeyIsThePhotosAttempt(t *testing.T) {
-	key := IdempotencyKey("plot 1/a.jpg", "abc", 1)
+func TestTheIdempotencyKeyIsThePhotosAttemptOfItsWorkflow(t *testing.T) {
+	key := IdempotencyKey(folder.LeafArea, "plot 1/a.jpg", "abc", 1)
 
-	if key != IdempotencyKey("plot 1/a.jpg", "abc", 1) || len(key) > 255 || len(key) < 40 {
+	if key != IdempotencyKey(folder.LeafArea, "plot 1/a.jpg", "abc", 1) || len(key) > 255 || len(key) < 40 {
 		t.Fatalf("key = %q", key)
 	}
-	for _, other := range []string{IdempotencyKey("plot 1/a.jpg", "abc", 2), IdempotencyKey("plot 1/a.jpg", "abd", 1), IdempotencyKey("plot 2/a.jpg", "abc", 1)} {
+	for _, other := range []string{
+		IdempotencyKey(folder.LeafArea, "plot 1/a.jpg", "abc", 2), IdempotencyKey(folder.LeafArea, "plot 1/a.jpg", "abd", 1),
+		IdempotencyKey(folder.LeafArea, "plot 2/a.jpg", "abc", 1), IdempotencyKey("image_quality_v1", "plot 1/a.jpg", "abc", 1),
+	} {
 		if other == key {
-			t.Fatalf("another attempt, digest or path has the same key %q", key)
+			t.Fatalf("another attempt, digest, path or workflow has the same key %q", key)
 		}
+	}
+	// The leaf area's is 0.2.0's, which named no workflow, so a run it
+	// began is followed on.
+	sum := sha256.Sum256([]byte("plot 1/a.jpg\nabc\n1"))
+	if want := "petiole-cli-" + hex.EncodeToString(sum[:])[:48]; key != want {
+		t.Fatalf("the leaf area's key is %q, and 0.2.0's %q", key, want)
 	}
 }
 
@@ -48,7 +61,7 @@ func planOf(t *testing.T, names ...string) (*folder.Record, folder.Plan) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := folder.LoadRecord(root)
+	record, err := folder.LoadRecord(root, folder.LeafArea)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +246,34 @@ func TestABatchTheAPIHasNotForThisKeyEndsTheRun(t *testing.T) {
 				t.Fatalf("the record changed: %+v, %+v", entry, record.Batches["bat_other"])
 			}
 		})
+	}
+}
+
+// An object keeps its values and lists of them, as they came, and not its
+// outlines nor its box.
+func TestAnObjectKeepsItsValuesAndNotItsOutline(t *testing.T) {
+	var manifest api.ResultManifest
+	json.Unmarshal([]byte(`{"objects":[{"objectType":"calibration_pad","objectTypeVersion":1,"objectId":"pad_1","properties":{
+		"markers_found":4,"marker_ids":[0,1,2,3],"verdict":"retake","reasons":["tilted"],"coverage":null,"note":"",
+		"bbox":{"x":0.1,"y":0.1,"width":0.2,"height":0.2},"polygon":[{"x":0.1,"y":0.1},{"x":0.3,"y":0.1}],"polygons":[[{"x":0.1,"y":0.1}]],"nested":[[1,2]]}}]}`), &manifest)
+
+	objects := objectsOf(&manifest)
+
+	if len(objects) != 1 || objects[0].Type != "calibration_pad" || objects[0].Version != 1 || objects[0].ID != "pad_1" {
+		t.Fatalf("objects = %+v", objects)
+	}
+	var kept []string
+	for name := range objects[0].Properties {
+		kept = append(kept, name)
+	}
+	slices.Sort(kept)
+	if want := []string{"coverage", "marker_ids", "markers_found", "note", "reasons", "verdict"}; !slices.Equal(kept, want) {
+		t.Errorf("kept %v, not %v", kept, want)
+	}
+	if got := string(objects[0].Properties["marker_ids"]); got != "[0,1,2,3]" {
+		t.Errorf("marker_ids is %s", got)
+	}
+	if objects := objectsOf(nil); objects == nil || len(objects) != 0 {
+		t.Errorf("no manifest gives %v", objects)
 	}
 }

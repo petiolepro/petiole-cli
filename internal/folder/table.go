@@ -3,12 +3,14 @@ package folder
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 )
 
-// TableName is the table of results, in Out.
+// TableName is the table of results, in a workflow's folder of results.
 const TableName = "results.csv"
 
 // A Column is one of the table's: its name, the unit of its values or the
@@ -20,8 +22,8 @@ type Column struct {
 	About  string   `json:"about"`
 }
 
-// Columns are the table's, in order: the folder runner's, so the same
-// folder gives the same table whichever measured it. The header is written
+// Columns are the leaf area's table's, in order: the folder runner's, so
+// the same folder gives the same table whichever measured it. The header is written
 // from them, and so is the reference the docs render.
 var Columns = []Column{
 	{Name: "file", About: "the photo's path inside the folder, its folders joined by /"},
@@ -35,7 +37,24 @@ var Columns = []Column{
 	{Name: "analysis", About: "the id of the analysis that measured the photo; empty when none was made"},
 }
 
-// columnNames is the table's header.
+// ObjectColumns are the columns of the table of any other workflow than
+// the leaf area: the file, the object's type, then a column for each
+// property the registry gives the workflow's object types that is a
+// number, a boolean, a string or a list, under the registry's own name;
+// then these, as the leaf area's table ends.
+var ObjectColumns = struct{ Head, Tail []Column }{
+	Head: []Column{
+		{Name: "file", About: "the photo's path inside the folder, its folders joined by /"},
+		{Name: "object", About: "the object's type, as the registry names it (GET /v1/object-types), such as photo; empty on the row of a photo not measured"},
+	},
+	Tail: []Column{
+		{Name: "status", Values: []string{statusMeasured, statusNotMeasured}, About: "whether the row is an object measured or a photo not measured"},
+		{Name: "reason", About: "on the row of a photo not measured, why: a code, then a colon and its words"},
+		{Name: "analysis", About: "the id of the analysis that measured the photo; empty when none was made"},
+	},
+}
+
+// columnNames is the leaf area's table's header.
 func columnNames() []string {
 	names := make([]string, len(Columns))
 	for i, column := range Columns {
@@ -52,6 +71,7 @@ const (
 	CodeRunning       = "still_running"
 	CodeFailed        = "failed"
 	CodeNoLeaf        = "no_leaf"
+	CodeNoObject      = "no_object"
 	CodeResultUnread  = "result_not_read"
 	CodeResultGone    = "result_gone"
 	CodeNotStarted    = "not_started"
@@ -60,36 +80,57 @@ const (
 )
 
 // Summary is what the table says: the photos measured and their leaves,
-// and the photos not measured, by why.
+// or their objects, and the photos not measured, by why.
 type Summary struct {
 	Path     string
 	Measured int
 	// Marked counts the measured photos drawn in Out's marked folder.
-	Marked      int
-	Leaves      int
+	Marked int
+	Leaves int
+	// Objects counts the objects of the photos measured by their type, in
+	// a table of objects; nil in the leaf area's.
+	Objects map[string]int
+	// Verdicts counts the objects that carry a verdict, by their type,
+	// then their verdict.
+	Verdicts    map[string]map[string]int
 	NotMeasured int
 	// Why counts the photos not measured by their code.
 	Why map[string]int
 }
 
-// TablePath is where a folder's table is.
-func TablePath(root string) string {
-	return filepath.Join(root, Out, TableName)
+// TablePath is where a folder's table of a workflow is.
+func TablePath(root, workflow string) string {
+	return filepath.Join(ResultsDir(root, workflow), TableName)
 }
 
-// WriteTable writes the table of a folder whole: a row a leaf of each
-// photo measured, and a row for each photo or image not measured, with
-// why, in the order of their paths. notSent says why photos without an
-// outcome of their own were not sent in this run.
-func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
-	summary := Summary{Path: TablePath(check.Root), Why: map[string]int{}}
+// WriteTable writes the table of a folder's workflow whole: for the leaf
+// area a row a leaf of each photo measured, and for any other workflow a
+// row an object, its properties in columns, named; then a row for each
+// photo or image not measured, with why, in the order of their paths.
+// notSent says why photos without an outcome of their own were not sent
+// in this run.
+func WriteTable(check Check, record *Record, notSent []Left, columns []string) (Summary, error) {
+	summary := Summary{Path: TablePath(check.Root, record.Of()), Why: map[string]int{}}
+	header := columnNames()
+	if !record.KeepsLeaves() {
+		header = nil
+		for _, column := range ObjectColumns.Head {
+			header = append(header, column.Name)
+		}
+		header = append(header, columns...)
+		for _, column := range ObjectColumns.Tail {
+			header = append(header, column.Name)
+		}
+		summary.Objects, summary.Verdicts = map[string]int{}, map[string]map[string]int{}
+	}
 	why := map[string]Left{}
 	for _, left := range notSent {
 		why[left.Rel] = left
 	}
 	type row struct {
-		file   string
-		leaf   int
+		file string
+		// at is the row's place among its photo's.
+		at     int
 		fields []string
 	}
 	var rows []row
@@ -100,7 +141,45 @@ func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
 		if reason != "" {
 			text += ": " + reason
 		}
-		rows = append(rows, row{file: file, fields: []string{file, "", "", "", "", "", statusNotMeasured, text, analysis}})
+		fields := make([]string, len(header))
+		fields[0] = file
+		copy(fields[len(fields)-3:], []string{statusNotMeasured, text, analysis})
+		rows = append(rows, row{file: file, fields: fields})
+	}
+	// measured writes the rows of a photo whose result was read, and
+	// says whether it had any.
+	measured := func(rel string, entry *Entry) bool {
+		if record.KeepsLeaves() {
+			if entry.Leaves == nil {
+				return false
+			}
+			for _, leaf := range *entry.Leaves {
+				summary.Leaves++
+				rows = append(rows, row{file: rel, at: leaf.Leaf, fields: []string{
+					rel, strconv.Itoa(leaf.Leaf), number(leaf.AreaCM2), number(leaf.PerimeterCM),
+					number(leaf.ScalePxPerCM), number(leaf.Confidence), statusMeasured, "", entry.Analysis,
+				}})
+			}
+			return len(*entry.Leaves) > 0
+		}
+		if entry.Objects == nil {
+			return false
+		}
+		for i, object := range *entry.Objects {
+			summary.Objects[object.Type]++
+			if verdict := Text(object.Properties["verdict"]); verdict != "" {
+				if summary.Verdicts[object.Type] == nil {
+					summary.Verdicts[object.Type] = map[string]int{}
+				}
+				summary.Verdicts[object.Type][verdict]++
+			}
+			fields := []string{rel, object.Type}
+			for _, name := range columns {
+				fields = append(fields, Cell(object.Properties[name]))
+			}
+			rows = append(rows, row{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis)})
+		}
+		return len(*entry.Objects) > 0
 	}
 
 	for _, photo := range check.Photos {
@@ -116,23 +195,22 @@ func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
 		switch entry.Status {
 		case StatusSucceeded:
 			switch {
-			case entry.Leaves == nil && entry.ResultGone:
+			case !entry.HasResult() && entry.ResultGone:
 				notMeasured(photo.Rel, CodeResultGone, "the result is no longer kept: the API keeps one 30 days", entry.Analysis)
-			case entry.Leaves == nil:
+			case !entry.HasResult():
 				notMeasured(photo.Rel, CodeResultUnread, "measured, and the result is still to be read: run petiole measure again", entry.Analysis)
-			case len(*entry.Leaves) == 0:
-				notMeasured(photo.Rel, CodeNoLeaf, "the analysis found no leaf", entry.Analysis)
 			default:
-				summary.Measured++
-				if entry.Marked != "" {
-					summary.Marked++
-				}
-				for _, leaf := range *entry.Leaves {
-					summary.Leaves++
-					rows = append(rows, row{file: photo.Rel, leaf: leaf.Leaf, fields: []string{
-						photo.Rel, strconv.Itoa(leaf.Leaf), number(leaf.AreaCM2), number(leaf.PerimeterCM),
-						number(leaf.ScalePxPerCM), number(leaf.Confidence), statusMeasured, "", entry.Analysis,
-					}})
+				found := measured(photo.Rel, entry)
+				switch {
+				case found:
+					summary.Measured++
+					if entry.Marked != "" {
+						summary.Marked++
+					}
+				case record.KeepsLeaves():
+					notMeasured(photo.Rel, CodeNoLeaf, "the analysis found no leaf", entry.Analysis)
+				default:
+					notMeasured(photo.Rel, CodeNoObject, "the analysis found nothing", entry.Analysis)
 				}
 			}
 		case StatusCancelled, StatusRefused:
@@ -172,11 +250,11 @@ func WriteTable(check Check, record *Record, notSent []Left) (Summary, error) {
 		if rows[i].file != rows[j].file {
 			return rows[i].file < rows[j].file
 		}
-		return rows[i].leaf < rows[j].leaf
+		return rows[i].at < rows[j].at
 	})
 	var data bytes.Buffer
 	table := csv.NewWriter(&data)
-	table.Write(columnNames())
+	table.Write(header)
 	for _, row := range rows {
 		table.Write(row.fields)
 	}
@@ -202,4 +280,62 @@ func orCode(code, otherwise string) string {
 	}
 
 	return otherwise
+}
+
+// Cell writes a property's value for a table: a number as it is, without
+// an exponent; a string as it is; a list's items joined by ;. A missing
+// value, or null, is empty; anything else, its JSON.
+func Cell(raw json.RawMessage) string {
+	var value any
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+
+	return cellOf(value, raw)
+}
+
+func cellOf(value any, raw json.RawMessage) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case []any:
+		items := make([]string, len(v))
+		for i, item := range v {
+			items[i] = cellOf(item, nil)
+		}
+		return strings.Join(items, ";")
+	}
+	if raw == nil {
+		raw, _ = json.Marshal(value)
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) != nil {
+		return string(raw)
+	}
+
+	return compact.String()
+}
+
+// Text is a property's value when it is a string; "" otherwise.
+func Text(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return ""
+	}
+
+	return text
+}
+
+// Texts are a property's values when it is a list of strings.
+func Texts(raw json.RawMessage) []string {
+	var texts []string
+	json.Unmarshal(raw, &texts)
+
+	return texts
 }

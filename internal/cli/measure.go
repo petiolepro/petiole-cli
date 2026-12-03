@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,10 +19,11 @@ import (
 )
 
 const (
-	// Workflow is the workflow petiole measure runs a photo through: the
-	// leaf area. A session holds the workflow it measures with, as the
-	// API gave it, so nothing below prepare names this one.
-	Workflow = "leaf_area_v1"
+	// Workflow is the workflow petiole measure runs a photo through
+	// unless --workflow names another: the leaf area. A session holds the
+	// workflow it measures with, as the API gave it, so nothing below
+	// prepare names this one.
+	Workflow = folder.LeafArea
 	// DefaultDailyLimit is an organisation's analyses a day on the
 	// platform unless it was raised, and DefaultBatchDailyLimit the
 	// photos its batches may start a day, which are not among them. A key
@@ -37,6 +39,7 @@ const (
 type measureOptions struct {
 	dryRun, plain, again bool
 	limit, dailyLimit    int
+	workflow             string
 }
 
 // measure checks a folder's photos against what the workflow takes, then
@@ -53,7 +56,7 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 		path = paths[0]
 	}
 
-	s, code := prepare(ctx, env, "petiole measure", path, o.limit, o.dailyLimit, o.again)
+	s, code := prepare(ctx, env, "petiole measure", path, o.workflow, o.limit, o.dailyLimit, o.again)
 	if s == nil {
 		return code
 	}
@@ -88,7 +91,7 @@ func (s *session) plainRun(ctx context.Context) int {
 		s.printStart()
 		total := s.work()
 		count := 0
-		t := newTally()
+		t := newTally(s.registry)
 		result = s.execute(ctx, func(event run.Event) {
 			if words := batchLine(event); words != "" {
 				fmt.Fprintln(env.Stdout, words)
@@ -106,7 +109,7 @@ func (s *session) plainRun(ctx context.Context) int {
 		fmt.Fprintln(env.Stderr, "petiole measure:", err)
 		return ExitFailed
 	}
-	printTable(env, summary)
+	printTable(env, summary, s.registry)
 
 	return code
 }
@@ -118,6 +121,10 @@ type session struct {
 	base string
 	// workflow is what the photos are run through, as the API gave it.
 	workflow api.Workflow
+	// registry is the API's object types, and columns the table's of
+	// them, for any workflow but the leaf area, whose table is its own.
+	registry api.Registry
+	columns  []string
 	// batches says the API takes batches, and the run sends them.
 	batches    bool
 	limitGiven bool
@@ -138,9 +145,10 @@ type session struct {
 	today      time.Time
 }
 
-// prepare does all that comes before the first photo is sent. What stops
-// it is said on stderr, under name, and the session is then nil.
-func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit int, again bool) (*session, int) {
+// prepare does all that comes before the first photo is sent, of the
+// workflow given. What stops it is said on stderr, under name, and the
+// session is then nil.
+func prepare(ctx context.Context, env Env, name, path, workflow string, limit, dailyLimit int, again bool) (*session, int) {
 	if _, err := os.Stat(path); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: no folder or photo at %s.\n", name, path)
 		return nil, ExitUsage
@@ -149,9 +157,9 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 	if client == nil {
 		return nil, code
 	}
-	s := &session{env: env, base: base, client: client, options: run.Defaults(Workflow), dailyLimit: dailyLimit}
+	s := &session{env: env, base: base, client: client, options: run.Defaults(workflow), dailyLimit: dailyLimit}
 	if env.Run != nil {
-		s.options = env.Run(Workflow)
+		s.options = env.Run(workflow)
 	} else {
 		s.client.Pace = &api.Pacer{Every: time.Minute / perMinute, Burst: 10}
 	}
@@ -162,8 +170,21 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		return nil, ExitFailed
 	}
 	var found bool
-	if s.workflow, found = usable(env, name, workflows, Workflow); !found {
+	if s.workflow, found = usable(env, name, workflows, workflow); !found {
 		return nil, ExitFailed
+	}
+	if !folder.ValidWorkflow(s.workflow.ID) {
+		fmt.Fprintf(env.Stderr, "%s: the API names a workflow %q, which cannot name a folder of results.\n", name, s.workflow.ID)
+		return nil, ExitFailed
+	}
+	// Any other workflow's table is written from the registry: its
+	// columns are its object types' properties.
+	if s.workflow.ID != folder.LeafArea {
+		if s.registry, err = s.client.ObjectTypes(ctx); err != nil {
+			fmt.Fprintf(env.Stderr, "%s: the registry of object types could not be read. %s\n", name, explain(err, base))
+			return nil, ExitFailed
+		}
+		s.columns = s.registry.Columns(s.workflow.ObjectTypes)
 	}
 	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
 
@@ -196,7 +217,7 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
 		return nil, ExitFailed
 	}
-	if s.record, err = folder.LoadRecord(s.check.Root); err != nil {
+	if s.record, err = folder.LoadRecord(s.check.Root, s.workflow.ID); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
 		return nil, ExitFailed
 	}
@@ -359,18 +380,18 @@ func (s *session) finish(result run.Result) (folder.Summary, error) {
 			why = append(why, folder.Left{Rel: rel, Code: folder.CodeNotSent, Reason: "the run stopped before it was sent; run petiole measure again"})
 		}
 	}
-	summary, err := folder.WriteTable(s.check, s.record, why)
+	summary, err := folder.WriteTable(s.check, s.record, why, s.columns)
 	if err != nil {
 		return summary, fmt.Errorf("the table could not be written to %s: %v", summary.Path, folder.ReasonOf(err))
 	}
 	return summary, nil
 }
 
-func printTable(env Env, summary folder.Summary) {
+func printTable(env Env, summary folder.Summary, registry api.Registry) {
 	if summary.Marked > 0 {
-		fmt.Fprintf(env.Stdout, "The leaves are drawn on the photos in %s.\n", filepath.Join(filepath.Dir(summary.Path), "marked"))
+		fmt.Fprintf(env.Stdout, "The leaves are drawn on the photos in %s.\n", filepath.Join(filepath.Dir(summary.Path), folder.MarkedDir))
 	}
-	fmt.Fprintln(env.Stdout, tableWords(summary))
+	fmt.Fprintln(env.Stdout, tableWords(summary, registry))
 }
 
 // counts are a run's photos by how they ended.
@@ -383,13 +404,15 @@ type counts struct {
 	unread int
 }
 
-// tally counts a run's photos by how they ended, and says each in words.
+// tally counts a run's photos by how they ended, and says each in words,
+// a photo's objects as the registry names them.
 type tally struct {
-	counts counts
+	counts   counts
+	registry api.Registry
 }
 
-func newTally() *tally {
-	return &tally{}
+func newTally(registry api.Registry) *tally {
+	return &tally{registry: registry}
 }
 
 // take counts an event and says its photo's line; "" for an event that
@@ -418,7 +441,7 @@ func (t *tally) take(event run.Event) string {
 		if event.Reason != "" && !event.Entry.ResultGone {
 			t.counts.unread++
 		}
-		return measuredWords(event)
+		return measuredWords(event, t.registry)
 	case run.Refused:
 		t.counts.refused++
 		return "refused by the API: " + codeAndReason(event.Entry.Code, event.Entry.Reason)
@@ -433,28 +456,23 @@ func (t *tally) take(event run.Event) string {
 // codeDailyLimit: a photo that waits for the next day's analyses.
 const codeDailyLimit = "daily_limit"
 
-// measuredWords says how a measured photo's result was read.
-func measuredWords(event run.Event) string {
+// measuredWords says how a measured photo's result was read, and what
+// its workflow found.
+func measuredWords(event run.Event, registry api.Registry) string {
+	var what string
 	switch {
 	case event.Reason != "":
 		return "measured; " + event.Reason
+	case event.Entry.Objects != nil:
+		what = objectWords(*event.Entry.Objects, registry)
 	case event.Entry.Leaves == nil:
 		return "measured"
-	}
-	leaves := len(*event.Entry.Leaves)
-	if leaves == 0 {
-		return "measured, and no leaf was found"
-	}
-	what := fmt.Sprintf("measured: %d %s", leaves, plural(leaves, "leaf", "leaves"))
-	total, known := 0.0, false
-	for _, leaf := range *event.Entry.Leaves {
-		if leaf.AreaCM2 != nil {
-			total += *leaf.AreaCM2
-			known = true
+	default:
+		var areas []*float64
+		for _, leaf := range *event.Entry.Leaves {
+			areas = append(areas, leaf.AreaCM2)
 		}
-	}
-	if known {
-		what += fmt.Sprintf(", %s cm²", strconv.FormatFloat(total, 'f', 1, 64))
+		what = leafWords(areas)
 	}
 	if event.Entry.Note != "" {
 		what += "; " + event.Entry.Note
@@ -463,11 +481,95 @@ func measuredWords(event run.Event) string {
 	return what
 }
 
+// leafWords says a photo's leaves, by their areas: "measured: 2 leaves,
+// 60.0 cm²".
+func leafWords(areas []*float64) string {
+	if len(areas) == 0 {
+		return "measured, and no leaf was found"
+	}
+	what := fmt.Sprintf("measured: %d %s", len(areas), plural(len(areas), "leaf", "leaves"))
+	total, known := 0.0, false
+	for _, area := range areas {
+		if area != nil {
+			total += *area
+			known = true
+		}
+	}
+	if known {
+		what += fmt.Sprintf(", %s cm²", strconv.FormatFloat(total, 'f', 1, 64))
+	}
+
+	return what
+}
+
+// objectWords says what a workflow other than the leaf area found on a
+// photo. Leaves are said as the leaf area's are. An object with a
+// verdict says it and its reasons, "checked: retake (blurred,
+// pad_missing)", each named by its type when there are more. Any other
+// is said by its type: "measured: 1 tray, 96 tray cells".
+func objectWords(objects []folder.Object, registry api.Registry) string {
+	if len(objects) == 0 {
+		return "measured, and nothing was found"
+	}
+	type verdict struct{ objectType, words string }
+	var verdicts []verdict
+	var types []string
+	counts := map[string]int{}
+	var areas []*float64
+	for _, object := range objects {
+		if counts[object.Type] == 0 {
+			types = append(types, object.Type)
+		}
+		counts[object.Type]++
+		if object.Type == api.LeafObject {
+			var area *float64
+			json.Unmarshal(object.Properties["area_cm2"], &area)
+			areas = append(areas, area)
+		}
+		if words := folder.Text(object.Properties["verdict"]); words != "" {
+			if reasons := folder.Texts(object.Properties["reasons"]); len(reasons) > 0 {
+				words += " (" + strings.Join(reasons, ", ") + ")"
+			}
+			verdicts = append(verdicts, verdict{object.Type, words})
+		}
+	}
+	switch {
+	case len(verdicts) == 1:
+		return "checked: " + verdicts[0].words
+	case len(verdicts) > 1:
+		var each []string
+		for _, v := range verdicts {
+			each = append(each, strings.TrimPrefix(registry.Label(v.objectType, 1), "1 ")+" "+v.words)
+		}
+		return "checked: " + strings.Join(each, "; ")
+	case len(types) == 1 && types[0] == api.LeafObject:
+		return leafWords(areas)
+	}
+	var each []string
+	for _, objectType := range types {
+		each = append(each, registry.Label(objectType, counts[objectType]))
+	}
+
+	return "measured: " + strings.Join(each, ", ")
+}
+
 // tableWords is the run's last line: the table, how many photos were
-// measured, how many not, and why.
-func tableWords(summary folder.Summary) string {
-	text := fmt.Sprintf("%s: %d %s measured, %d %s", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"),
-		summary.Leaves, plural(summary.Leaves, "leaf", "leaves"))
+// measured, with their leaves, their objects or their objects' verdicts;
+// how many not, and why.
+func tableWords(summary folder.Summary, registry api.Registry) string {
+	photos := fmt.Sprintf("%s: %d %s", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"))
+	var text string
+	switch {
+	case summary.Objects == nil:
+		text = fmt.Sprintf("%s measured, %d %s", photos, summary.Leaves, plural(summary.Leaves, "leaf", "leaves"))
+	case len(summary.Verdicts) > 0:
+		text = photos + " checked: " + verdictWords(summary.Verdicts, registry)
+	default:
+		text = photos + " measured"
+		for _, objectType := range sortedKeys(summary.Objects) {
+			text += ", " + registry.Label(objectType, summary.Objects[objectType])
+		}
+	}
 	if summary.NotMeasured == 0 {
 		return text + "."
 	}
@@ -487,6 +589,38 @@ func tableWords(summary folder.Summary) string {
 	}
 
 	return fmt.Sprintf("%s; %d not measured: %s.", text, summary.NotMeasured, strings.Join(why, ", "))
+}
+
+// verdictWords counts the verdicts, the most first: "5 measurable, 2
+// retake"; by the type of their objects when more than one type has them.
+func verdictWords(verdicts map[string]map[string]int, registry api.Registry) string {
+	var groups []string
+	for _, objectType := range sortedKeys(verdicts) {
+		counts := verdicts[objectType]
+		names := sortedKeys(counts)
+		sort.SliceStable(names, func(i, j int) bool { return counts[names[i]] > counts[names[j]] })
+		var each []string
+		for _, name := range names {
+			each = append(each, fmt.Sprintf("%d %s", counts[name], name))
+		}
+		group := strings.Join(each, ", ")
+		if len(verdicts) > 1 {
+			group += " (" + strings.TrimPrefix(registry.Label(objectType, 1), "1 ") + ")"
+		}
+		groups = append(groups, group)
+	}
+
+	return strings.Join(groups, ", ")
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	return keys
 }
 
 // usedOn is how many of the key's analyses ended on day, UTC, whatever

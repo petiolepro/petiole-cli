@@ -1,0 +1,119 @@
+{
+ "plot 1/IMG_0001.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "photo",
+    "objectTypeVersion": 1,
+    "objectId": "photo",
+    "properties": {
+     "sharpness": 812.4,
+     "mean_luminance": 0.46,
+     "clipped_shadows": 0.002,
+     "clipped_highlights": 0.01,
+     "megapixels": 12.2,
+     "long_side_px": 4032,
+     "plant_fraction": 0.31,
+     "pad": "found",
+     "verdict": "measurable",
+     "reasons": []
+    }
+   }
+  ]
+ },
+ "plot 1/IMG_0002.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "photo",
+    "objectTypeVersion": 1,
+    "objectId": "photo",
+    "properties": {
+     "sharpness": 655,
+     "mean_luminance": 0.51,
+     "clipped_shadows": 0.002,
+     "clipped_highlights": 0.01,
+     "megapixels": 12.2,
+     "long_side_px": 4032,
+     "plant_fraction": 0.22,
+     "pad": "found",
+     "verdict": "measurable",
+     "reasons": []
+    }
+   }
+  ]
+ },
+ "plot 2/IMG_0003.png": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "photo",
+    "objectTypeVersion": 1,
+    "objectId": "photo",
+    "properties": {
+     "sharpness": 41.7,
+     "mean_luminance": 0.44,
+     "clipped_shadows": 0.002,
+     "clipped_highlights": 0.01,
+     "megapixels": 12.2,
+     "long_side_px": 4032,
+     "plant_fraction": 0.28,
+     "pad": "found",
+     "verdict": "retake",
+     "reasons": [
+      "blurred"
+     ]
+    }
+   }
+  ]
+ },
+ "plot 2/IMG_0004.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "photo",
+    "objectTypeVersion": 1,
+    "objectId": "photo",
+    "properties": {
+     "sharpness": 730.1,
+     "mean_luminance": 0.49,
+     "clipped_shadows": 0.002,
+     "clipped_highlights": 0.01,
+     "megapixels": 12.2,
+     "long_side_px": 4032,
+     "plant_fraction": 0.3,
+     "pad": "missing",
+     "verdict": "retake",
+     "reasons": [
+      "pad_missing"
+     ]
+    }
+   }
+  ]
+ },
+ "plot 2/IMG_0005.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "photo",
+    "objectTypeVersion": 1,
+    "objectId": "photo",
+    "properties": {
+     "sharpness": 702.9,
+     "mean_luminance": 0.12,
+     "clipped_shadows": 0.002,
+     "clipped_highlights": 0.01,
+     "megapixels": 12.2,
+     "long_side_px": 4032,
+     "plant_fraction": 0.004,
+     "pad": "found",
+     "verdict": "retake",
+     "reasons": [
+      "too_dark",
+      "no_plant"
+     ]
+    }
+   }
+  ]
+ }
+}

@@ -48,6 +48,9 @@ type spec struct {
 				Items struct {
 					Ref string `yaml:"$ref"`
 				} `yaml:"items"`
+				AdditionalProperties struct {
+					Ref string `yaml:"$ref"`
+				} `yaml:"additionalProperties"`
 				MaxItems int `yaml:"maxItems"`
 			} `yaml:"properties"`
 		} `yaml:"schemas"`
@@ -380,6 +383,51 @@ func TestTheCodesTheClientActsOnAreTheSpecs(t *testing.T) {
 	for _, code := range []string{CodeRateLimited, CodeQuotaExceeded, CodeConcurrencyLimit, CodeBatchExpired, CodeIdempotencyKeyInUse, CodeIdempotencyKeyMismatch, CodeNotFound} {
 		if !slices.Contains(codes, code) {
 			t.Errorf("%s is not a code of the spec's: %v", code, codes)
+		}
+	}
+}
+
+// known checks that every field value decodes is a field of the spec's
+// schema, required or not.
+func known(t *testing.T, s spec, schema string, value any) {
+	t.Helper()
+	found, ok := s.Components.Schemas[schema]
+	if !ok {
+		t.Fatalf("the spec has no schema %s", schema)
+	}
+	for _, field := range jsonFields(value) {
+		if _, ok := found.Properties[field]; !ok {
+			t.Errorf("%s.%s is not a field of the spec's", schema, field)
+		}
+	}
+}
+
+func TestTheRegistryIsTheSpecs(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "get", "/v1/object-types", nil, "200", "ObjectTypesRegistry")
+	fields(t, s, "ObjectTypesRegistry", Registry{})
+	registry := s.Components.Schemas["ObjectTypesRegistry"]
+	for field, schema := range map[string]string{"propertyTemplates": "PropertyDefinition", "objectTypes": "ObjectType"} {
+		if got := registry.Properties[field].AdditionalProperties.Ref; got != "#/components/schemas/"+schema {
+			t.Errorf("ObjectTypesRegistry.%s holds %s, and the client reads a %s", field, got, schema)
+		}
+	}
+	// An object type's label and words are required; what it holds is
+	// not, and the client reads it as none when it is absent.
+	known(t, s, "ObjectType", ObjectType{})
+	for _, field := range []string{"label", "pluralLabel", "description"} {
+		if !slices.Contains(s.Components.Schemas["ObjectType"].Required, field) {
+			t.Errorf("ObjectType.%s is not required", field)
+		}
+	}
+	if got := s.Components.Schemas["ObjectType"].Properties["properties"].AdditionalProperties.Ref; got != "#/components/schemas/PropertyDefinition" {
+		t.Errorf("ObjectType.properties holds %s", got)
+	}
+	known(t, s, "PropertyDefinition", PropertyDefinition{})
+	for _, field := range []string{"label", "type"} {
+		if !slices.Contains(s.Components.Schemas["PropertyDefinition"].Required, field) {
+			t.Errorf("PropertyDefinition.%s is not required", field)
 		}
 	}
 }

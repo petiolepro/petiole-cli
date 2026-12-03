@@ -54,7 +54,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan run.Result, 1)
-	t := newTally()
+	t := newTally(s.registry)
 	var result run.Result
 	var summary folder.Summary
 	var finishErr error
@@ -151,7 +151,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	} else {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	}
-	printTable(env, summary)
+	printTable(env, summary, s.registry)
 
 	return code
 }
@@ -202,6 +202,11 @@ func show(model *tui.Model, t *tally, event run.Event) {
 		case event.Entry.Leaves != nil && len(*event.Entry.Leaves) == 0:
 			model.Set(rel, tui.NotMeasured, detail)
 			model.Problem(rel, "not measured: no leaf was found")
+		case event.Entry.Objects != nil && len(*event.Entry.Objects) == 0:
+			model.Set(rel, tui.NotMeasured, detail)
+			model.Problem(rel, "not measured: nothing was found")
+		case event.Entry.Objects != nil:
+			model.Set(rel, tui.Measured, strings.TrimPrefix(detail, "checked: "))
 		default:
 			model.Set(rel, tui.Measured, detail)
 		}
@@ -300,7 +305,10 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 	if err != nil {
 		return "petiole: " + err.Error()
 	}
-	table := strings.Replace(tableWords(summary), summary.Path, filepath.Join(folder.Out, folder.TableName), 1)
+	table := tableWords(summary, s.registry)
+	if rel, err := filepath.Rel(s.check.Root, summary.Path); err == nil {
+		table = strings.Replace(table, summary.Path, rel, 1)
+	}
 	switch {
 	case result.Quota != nil:
 		return "The day's analyses are used up. " + table
@@ -314,9 +322,9 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 	return "Done. " + table
 }
 
-// open opens the folder of results, and says so.
+// open opens the folder of the workflow's results, and says so.
 func (s *session) open(env Env) string {
-	dir := filepath.Join(s.check.Root, folder.Out)
+	dir := s.record.ResultsDir()
 	if _, err := os.Stat(dir); err != nil {
 		return "Nothing is written yet: the folder of results comes with the first photo sent."
 	}

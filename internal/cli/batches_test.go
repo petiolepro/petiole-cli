@@ -52,7 +52,7 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 		// Closed once the record says the batch started.
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			if record, err := folder.LoadRecord(b.dir); err == nil {
+			if record, err := folder.LoadRecord(b.dir, folder.LeafArea); err == nil {
 				for _, batch := range record.Batches {
 					if batch.Status == "running" {
 						close()
@@ -245,7 +245,7 @@ func TestAnAPIThatCannotSayItHasBatchesIsSentNothing(t *testing.T) {
 	if len(b.api.analyses) != 0 || len(b.api.batches) != 0 || b.api.puts != 0 {
 		t.Fatalf("%d analyses, %d batches, %d photos put", len(b.api.analyses), len(b.api.batches), b.api.puts)
 	}
-	if _, err := os.Stat(folder.RecordPath(b.dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(folder.RecordPath(b.dir, folder.LeafArea)); !os.IsNotExist(err) {
 		t.Fatalf("a record was written of a run that sent nothing: %v", err)
 	}
 
@@ -265,7 +265,7 @@ func TestAFolderSentWithAnotherOrganisationsKeyIsNotFollowedNorSentAgain(t *test
 	if statuses := b.api.batchStatuses(); b.measureCode != ExitFailed || !slices.Equal(statuses, []string{"uploading"}) {
 		t.Fatalf("exit %d, batches %v:\n%s", b.measureCode, statuses, b.output())
 	}
-	before, err := os.ReadFile(folder.RecordPath(b.dir))
+	before, err := os.ReadFile(folder.RecordPath(b.dir, folder.LeafArea))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,11 +280,11 @@ func TestAFolderSentWithAnotherOrganisationsKeyIsNotFollowedNorSentAgain(t *test
 		t.Fatalf("the run never ended:\n%s", b.output())
 	}
 	b.expect(ExitFailed, "petiole measure: the API has no batch bat_00000000000000000000000001 for this key: the folder was sent with a key of another organisation.",
-		"or move "+folder.RecordPath(b.dir)+" away")
+		"or move "+folder.RecordPath(b.dir, folder.LeafArea)+" away")
 	if len(b.api.batches) != 0 || b.api.puts != 0 || len(b.api.analyses) != 0 {
 		t.Fatalf("%d batches made, %d photos put, %d analyses", len(b.api.batches), b.api.puts, len(b.api.analyses))
 	}
-	if after, _ := os.ReadFile(folder.RecordPath(b.dir)); string(after) != string(before) {
+	if after, _ := os.ReadFile(folder.RecordPath(b.dir, folder.LeafArea)); string(after) != string(before) {
 		t.Fatalf("the record changed:\n%s", after)
 	}
 }

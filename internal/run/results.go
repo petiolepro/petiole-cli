@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +13,9 @@ import (
 	"github.com/petiolepro/petiole-cli/internal/folder"
 )
 
-// collect reads a measured photo's result, and draws its leaves on it.
-// It runs on its own goroutine and changes nothing of the runner's.
+// collect reads a measured photo's result: for the leaf area its leaves,
+// drawn on it; for any other workflow its objects. It runs on its own
+// goroutine and changes nothing of the runner's.
 func (r *runner) collect(ctx context.Context, job collect) collected {
 	out := collected{collect: job}
 	result, err := r.client.AnalysisResult(ctx, job.analysis)
@@ -30,6 +32,9 @@ func (r *runner) collect(ctx context.Context, job collect) collected {
 	case !result.Ended || result.Status != folder.StatusSucceeded:
 		out.err = fmt.Errorf("the API answered the result of an analysis %s", result.Status)
 		return out
+	case !r.record.KeepsLeaves():
+		out.objects = objectsOf(result.Result)
+		return out
 	}
 
 	width, height, err := folder.ImageSize(job.path)
@@ -40,7 +45,7 @@ func (r *runner) collect(ctx context.Context, job collect) collected {
 	out.leaves, outlines = leavesOf(result.Result, width, height)
 	if len(outlines) > 0 {
 		marked := folder.MarkedName(job.rel)
-		if err := folder.DrawMarked(job.path, filepath.Join(r.record.Root(), folder.Out, filepath.FromSlash(marked)), outlines); err != nil {
+		if err := folder.DrawMarked(job.path, filepath.Join(r.record.ResultsDir(), filepath.FromSlash(marked)), outlines); err != nil {
 			out.note = "its leaves could not be drawn: " + err.Error()
 		} else {
 			out.marked = marked
@@ -95,6 +100,50 @@ func leavesOf(manifest *api.ResultManifest, width, height int) ([]folder.Leaf, [
 	return leaves, outlines
 }
 
+// objectsOf are a result's objects, in its order, each with those of its
+// properties that are a value or a list of values, as they came: the
+// outlines and boxes, objects or lists of them, are left out.
+func objectsOf(manifest *api.ResultManifest) []folder.Object {
+	objects := []folder.Object{}
+	if manifest == nil {
+		return objects
+	}
+	for _, object := range manifest.Objects {
+		properties := map[string]json.RawMessage{}
+		for name, value := range object.Properties {
+			if flat(value) {
+				properties[name] = value
+			}
+		}
+		objects = append(objects, folder.Object{Type: object.ObjectType, Version: object.ObjectTypeVersion, ID: object.ObjectID, Properties: properties})
+	}
+
+	return objects
+}
+
+// flat says a JSON value is a number, a string, a boolean, null, or a
+// list of those.
+func flat(value json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(value)
+	switch {
+	case len(trimmed) == 0 || trimmed[0] == '{':
+		return false
+	case trimmed[0] != '[':
+		return true
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(trimmed, &items) != nil {
+		return false
+	}
+	for _, item := range items {
+		if item := bytes.TrimSpace(item); len(item) == 0 || item[0] == '{' || item[0] == '[' {
+			return false
+		}
+	}
+
+	return true
+}
+
 // read records what reading a result got.
 func (r *runner) read(ctx context.Context, c collected) {
 	entry := r.record.Photos[c.rel]
@@ -129,6 +178,12 @@ func (r *runner) read(ctx context.Context, c collected) {
 			return
 		}
 		r.report(Event{Kind: Measured, Rel: c.rel, Entry: *entry, Reason: "the result could not be read: " + c.err.Error()})
+	case !r.record.KeepsLeaves():
+		objects := c.objects
+		entry.Objects = &objects
+		entry.Note = c.note
+		r.touch()
+		r.report(Event{Kind: Measured, Rel: c.rel, Entry: *entry})
 	default:
 		leaves := c.leaves
 		entry.Leaves = &leaves

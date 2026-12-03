@@ -120,7 +120,7 @@ func (b *bench) file(rel, content string) {
 
 func (b *bench) record() *folder.Record {
 	b.t.Helper()
-	record, err := folder.LoadRecord(b.dir)
+	record, err := folder.LoadRecord(b.dir, folder.LeafArea)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestMeasureSaysWhatIsWrongBeforeSendingAnything(t *testing.T) {
 		b := newBench(t)
 		b.api.do(func(f *fakeAPI) { f.withoutLeafArea = true })
 		b.measureCode = b.measure(context.Background(), b.dir)
-		b.expect(ExitFailed, "this key may not use leaf_area_v1; it may use calibration_v1.")
+		b.expect(ExitFailed, "this key may not use leaf_area_v1; it may use calibration_v1, image_quality_v1.")
 	})
 	t.Run("flags after the folder", func(t *testing.T) {
 		b := newBench(t)

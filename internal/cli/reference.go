@@ -81,6 +81,8 @@ func NewReference(version string) Reference {
 			{Path: path.Join(folder.Out, folder.RecordName), About: "what was sent: each photo's content digest, its analysis or batch, and how it ended, so the next run sends only the new photos, those changed since, and those whose analysis failed"},
 			{Path: path.Join(folder.Out, folder.TableName), About: "the table of results, written whole after every run: a row a leaf of each photo measured, and a row for each photo not measured, with why"},
 			{Path: path.Join(folder.Out, folder.MarkedDir) + "/", About: fmt.Sprintf("each photo measured, the right way up, at most %d pixels a side, each leaf outlined and numbered as in the table", folder.MarkedLongest)},
+			{Path: path.Join(folder.OutOf("<workflow>"), folder.RecordName), About: "what was sent of a workflow other than " + folder.LeafArea + ", with --workflow: as " + path.Join(folder.Out, folder.RecordName) + " is of " + folder.LeafArea + ", with each photo's objects as its result held them, but their outlines"},
+			{Path: path.Join(folder.OutOf("<workflow>"), folder.TableName), About: "the table of results of a workflow other than " + folder.LeafArea + ", written whole after every run: " + objectTableWords()},
 		},
 		Table: TableReference{Path: path.Join(folder.Out, folder.TableName), Columns: folder.Columns},
 	}
@@ -144,4 +146,20 @@ func zero(f *flag.Flag) bool {
 	}
 
 	return false
+}
+
+// objectTableWords says the columns of the table of a workflow other than
+// the leaf area, from folder.ObjectColumns.
+func objectTableWords() string {
+	var head, tail []string
+	for _, column := range folder.ObjectColumns.Head {
+		head = append(head, column.Name)
+	}
+	for _, column := range folder.ObjectColumns.Tail {
+		tail = append(tail, column.Name)
+	}
+
+	return "a row an object of each photo measured, and a row for each photo not measured, with why. Its columns: " + strings.Join(head, ", ") +
+		" (the object's type); then a column for each property of the workflow's object types that is a number, a boolean, a string or a list, its items joined by ;, " +
+		"under the registry's own name (GET /v1/object-types), in its order; then " + strings.Join(tail, ", ") + ", as " + path.Join(folder.Out, folder.TableName) + " ends. Outlines and pictures are left out"
 }

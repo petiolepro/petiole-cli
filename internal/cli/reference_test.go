@@ -38,7 +38,7 @@ func TestHelpForACommand(t *testing.T) {
 	if code := f.run("help", "measure"); code != ExitOK {
 		t.Fatalf("help measure: exit %d\n%s", code, f.output())
 	}
-	for _, want := range []string{"Usage: petiole measure [--again] [--daily-limit n] [--dry-run] [--limit n] [--plain] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n"} {
+	for _, want := range []string{"Usage: petiole measure [--again] [--daily-limit n] [--dry-run] [--limit n] [--plain] [--workflow id] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n", `(default "leaf_area_v1")`} {
 		if !strings.Contains(f.stdout.String(), want) {
 			t.Errorf("help measure lacks %q:\n%s", want, f.stdout.String())
 		}
@@ -175,7 +175,16 @@ func TestTheReferenceHasTheTablesColumns(t *testing.T) {
 	if units["area_cm2"] != "cm²" || units["perimeter_cm"] != "cm" || units["scale_px_per_cm"] != "px/cm" {
 		t.Errorf("the units are %v", units)
 	}
-	if ref.Table.Path != "Petiole/results.csv" || len(ref.Files) != 3 || ref.Files[2].Path != "Petiole/marked/" {
-		t.Errorf("the files are %+v, the table %s", ref.Files, ref.Table.Path)
+	var files []string
+	for _, file := range ref.Files {
+		files = append(files, file.Path)
+	}
+	want := []string{"Petiole/sent.json", "Petiole/results.csv", "Petiole/marked/", "Petiole/<workflow>/sent.json", "Petiole/<workflow>/results.csv"}
+	if ref.Table.Path != "Petiole/results.csv" || !slices.Equal(files, want) {
+		t.Errorf("the files are %v, the table %s", files, ref.Table.Path)
+	}
+	// Another workflow's table says its columns, as folder has them.
+	if about := ref.Files[4].About; !strings.Contains(about, "file, object") || !strings.Contains(about, "status, reason, analysis") {
+		t.Errorf("another workflow's table is %q", about)
 	}
 }

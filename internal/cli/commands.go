@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/petiolepro/petiole-cli/internal/credentials"
+	"github.com/petiolepro/petiole-cli/internal/folder"
 )
 
 // A Command is one of petiole's. Commands is the one place a command and
@@ -81,8 +82,9 @@ func Commands() []Command {
 	return []Command{
 		{
 			Summary: "in a terminal, check the folder it is run in and show what would be sent; Enter sends it, and the run is followed live. Outside a terminal, or with no key kept, print the usage",
-			define: func(*flag.FlagSet) runner {
-				return func(ctx context.Context, env Env, _ []string) int { return alone(ctx, env) }
+			define: func(set *flag.FlagSet) runner {
+				workflow := workflowFlag(set)
+				return func(ctx context.Context, env Env, _ []string) int { return alone(ctx, env, *workflow) }
 			},
 		},
 		{
@@ -109,7 +111,11 @@ func Commands() []Command {
 				set.BoolVar(&o.again, "again", false, "send again the photos a batch's stop kept from running")
 				set.IntVar(&o.limit, "limit", 0, "send at most `n` photos in this run")
 				set.IntVar(&o.dailyLimit, "daily-limit", 0, fmt.Sprintf("the organisation's batches may start `n` photos a day: %d unless it was raised, which a key cannot read", DefaultBatchDailyLimit))
-				return func(ctx context.Context, env Env, args []string) int { return measure(ctx, env, o, args) }
+				workflow := workflowFlag(set)
+				return func(ctx context.Context, env Env, args []string) int {
+					o.workflow = *workflow
+					return measure(ctx, env, o, args)
+				}
 			},
 		},
 		{
@@ -119,7 +125,10 @@ func Commands() []Command {
 			Summary: "say which key is kept, what it may use, and where\nthis folder's runs stand",
 			define: func(set *flag.FlagSet) runner {
 				asJSON := set.Bool("json", false, "print JSON, for a script")
-				return func(ctx context.Context, env Env, args []string) int { return status(ctx, env, *asJSON, args) }
+				workflow := set.String("workflow", "", "say where this folder's runs of workflow `id` stand, and not every workflow's")
+				return func(ctx context.Context, env Env, args []string) int {
+					return status(ctx, env, *asJSON, *workflow, args)
+				}
 			},
 		},
 		{
@@ -141,8 +150,9 @@ func Commands() []Command {
 			Args:    "[folder]",
 			MaxArgs: 1,
 			Summary: "open this folder's results",
-			define: func(*flag.FlagSet) runner {
-				return func(_ context.Context, env Env, args []string) int { return open(env, args) }
+			define: func(set *flag.FlagSet) runner {
+				workflow := set.String("workflow", "", "open the results of workflow `id` alone, in "+folder.Out+"/<id>, or "+folder.Out+" for "+Workflow)
+				return func(_ context.Context, env Env, args []string) int { return open(env, *workflow, args) }
 			},
 		},
 		{
@@ -174,6 +184,12 @@ func Commands() []Command {
 			},
 		},
 	}
+}
+
+// workflowFlag declares --workflow, the workflow the photos are run
+// through: the leaf area unless it is given.
+func workflowFlag(set *flag.FlagSet) *string {
+	return set.String("workflow", Workflow, "run the photos through workflow `id`, one this key may use: petiole workflows lists them")
 }
 
 // find is the command of a name or an alias; "" is petiole alone.
@@ -315,7 +331,7 @@ func parseArgs(env Env, set *flag.FlagSet, args []string, most int) ([]string, b
 		args = rest[1:]
 	}
 	if len(positional) > most {
-		fmt.Fprintf(env.Stderr, "petiole %s: %q is not expected.\n", set.Name(), positional[most])
+		fmt.Fprintf(env.Stderr, "%s: %q is not expected.\n", strings.TrimSpace("petiole "+set.Name()), positional[most])
 		set.Usage()
 		return nil, false
 	}

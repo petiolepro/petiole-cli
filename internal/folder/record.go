@@ -5,11 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
 )
 
-// RecordName is the record of what was sent, in Out.
+// RecordName is the record of what was sent, in a workflow's folder of
+// results.
 const RecordName = "sent.json"
+
+// LeafArea is the workflow whose record, table and marked photos are
+// Out's own, where 0.2.0 and the folder runner read them. Every other
+// workflow's are in a folder of Out named by its id.
+const LeafArea = "leaf_area_v1"
+
+// workflowID is what a workflow's id may be to name a folder: the API's
+// ids are such as leaf_area_v1.
+var workflowID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// ValidWorkflow says id may name a workflow's folder of results.
+func ValidWorkflow(id string) bool {
+	return workflowID.MatchString(id) && id != MarkedDir
+}
+
+// OutOf is the folder of a workflow's results inside the folder of
+// photos, with forward slashes: Out for the leaf area, Out/<id> for any
+// other.
+func OutOf(workflow string) string {
+	if workflow == LeafArea {
+		return Out
+	}
+
+	return path.Join(Out, workflow)
+}
 
 // recordVersion is the record's format. It is the earlier folder runner's
 // (measure_folder.py), so a folder it measured
@@ -67,7 +97,9 @@ type Record struct {
 	// Batches are the batches the photos were sent in, by id.
 	Batches map[string]*BatchRecord `json:"batches,omitempty"`
 
-	path string
+	// root is the folder of photos, and of the workflow whose record it
+	// is, by where it is kept.
+	root, of string
 }
 
 // Entry is one photo as it was sent, by its path inside the folder.
@@ -92,8 +124,13 @@ type Entry struct {
 	StartedAt  string `json:"startedAt,omitempty"`
 	FinishedAt string `json:"finishedAt,omitempty"`
 	// Leaves are a measured photo's leaves, in its result's order; nil
-	// until the result is read, empty when it held none.
+	// until the result is read, empty when it held none. The leaf area's
+	// record keeps these.
 	Leaves *[]Leaf `json:"leaves,omitempty"`
+	// Objects are a measured photo's objects, in its result's order; nil
+	// until the result is read, empty when it held none. The record of
+	// any other workflow keeps these.
+	Objects *[]Object `json:"objects,omitempty"`
 	// Marked is the photo with its leaves drawn, inside Out.
 	Marked string `json:"marked,omitempty"`
 	// ResultGone says the result can no longer be read: the API keeps
@@ -145,13 +182,31 @@ type Leaf struct {
 	Confidence   *float64 `json:"confidence"`
 }
 
-// NeedsResult says a measured photo's result is to be read: its leaves,
-// or its marked copy, are not here.
+// Object is one object of a measured photo, as its result had it: its
+// type, and those of its properties that are a number, a boolean, a
+// string or a list of them, as they came. Outlines and boxes, which are
+// objects or lists of them, are not kept: the table leaves them out.
+type Object struct {
+	Type string `json:"type"`
+	// Version is the version of its type that its properties follow.
+	Version    int                        `json:"version,omitempty"`
+	ID         string                     `json:"id,omitempty"`
+	Properties map[string]json.RawMessage `json:"properties"`
+}
+
+// HasResult says a measured photo's result was read: its leaves, or its
+// objects, are kept.
+func (e *Entry) HasResult() bool {
+	return e.Leaves != nil || e.Objects != nil
+}
+
+// NeedsResult says a measured photo's result is to be read: its leaves or
+// objects, or its marked copy, are not here.
 func (e *Entry) NeedsResult(root string) bool {
 	if e.Status != StatusSucceeded || e.ResultGone || e.Analysis == "" {
 		return false
 	}
-	if e.Leaves == nil {
+	if !e.HasResult() {
 		return true
 	}
 	if e.Marked == "" {
@@ -179,21 +234,51 @@ func (e *Entry) Running() bool {
 	return (e.Analysis != "" || e.Batch != "") && !e.Ended()
 }
 
-// RecordPath is where a folder's record is.
-func RecordPath(root string) string {
-	return filepath.Join(root, Out, RecordName)
+// ResultsDir is where a workflow's results are, in the folder of photos
+// at root.
+func ResultsDir(root, workflow string) string {
+	return filepath.Join(root, filepath.FromSlash(OutOf(workflow)))
+}
+
+// RecordPath is where a folder's record of a workflow is.
+func RecordPath(root, workflow string) string {
+	return filepath.Join(ResultsDir(root, workflow), RecordName)
+}
+
+// Recorded are the workflows the folder at root has a record of: the
+// leaf area first, then the others by id.
+func Recorded(root string) []string {
+	var workflows []string
+	if isFile(RecordPath(root, LeafArea)) {
+		workflows = append(workflows, LeafArea)
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, Out))
+	var others []string
+	for _, entry := range entries {
+		if entry.IsDir() && ValidWorkflow(entry.Name()) && entry.Name() != LeafArea && isFile(RecordPath(root, entry.Name())) {
+			others = append(others, entry.Name())
+		}
+	}
+	sort.Strings(others)
+
+	return append(workflows, others...)
+}
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // FindRoot is the measured folder dir is in: dir itself, or the nearest
-// folder above it with a record, as a folder inside a measured one is
-// part of it.
-func FindRoot(dir string) (string, bool) {
+// folder above it with a record of the workflow, or of any when it is
+// "", as a folder inside a measured one is part of it.
+func FindRoot(dir, workflow string) (string, bool) {
 	at, err := filepath.Abs(dir)
 	if err != nil {
 		return "", false
 	}
 	for {
-		if info, err := os.Stat(RecordPath(at)); err == nil && info.Mode().IsRegular() {
+		if recorded := Recorded(at); len(recorded) > 0 && (workflow == "" || slices.Contains(recorded, workflow)) {
 			return at, true
 		}
 		parent := filepath.Dir(at)
@@ -204,11 +289,14 @@ func FindRoot(dir string) (string, bool) {
 	}
 }
 
-// LoadRecord reads the record of the folder at root; one with nothing in
-// it when there is none.
-func LoadRecord(root string) (*Record, error) {
-	record := &Record{Version: recordVersion, Photos: map[string]*Entry{}, Batches: map[string]*BatchRecord{}, path: RecordPath(root)}
-	data, err := os.ReadFile(record.path)
+// LoadRecord reads the record of a workflow of the folder at root; one
+// with nothing in it when there is none.
+func LoadRecord(root, workflow string) (*Record, error) {
+	if !ValidWorkflow(workflow) {
+		return nil, fmt.Errorf("%q names no workflow", workflow)
+	}
+	record := &Record{Version: recordVersion, Photos: map[string]*Entry{}, Batches: map[string]*BatchRecord{}, root: root, of: workflow}
+	data, err := os.ReadFile(record.Path())
 	if errors.Is(err, os.ErrNotExist) {
 		return record, nil
 	}
@@ -216,10 +304,10 @@ func LoadRecord(root string) (*Record, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, record); err != nil {
-		return nil, fmt.Errorf("%s is not a record of what was sent: %w", record.path, err)
+		return nil, fmt.Errorf("%s is not a record of what was sent: %w", record.Path(), err)
 	}
 	if record.Version != recordVersion {
-		return nil, fmt.Errorf("%s is a record of version %d, and this version of petiole reads version %d", record.path, record.Version, recordVersion)
+		return nil, fmt.Errorf("%s is a record of version %d, and this version of petiole reads version %d", record.Path(), record.Version, recordVersion)
 	}
 	if record.Photos == nil {
 		record.Photos = map[string]*Entry{}
@@ -238,12 +326,28 @@ func LoadRecord(root string) (*Record, error) {
 
 // Path is where the record is kept.
 func (r *Record) Path() string {
-	return r.path
+	return RecordPath(r.root, r.of)
 }
 
 // Root is the folder of photos the record is of.
 func (r *Record) Root() string {
-	return filepath.Dir(filepath.Dir(r.path))
+	return r.root
+}
+
+// Of is the workflow the record is of, by where it is kept.
+func (r *Record) Of() string {
+	return r.of
+}
+
+// KeepsLeaves says the record is the leaf area's: it keeps a measured
+// photo's leaves, which are drawn on it, and not its objects.
+func (r *Record) KeepsLeaves() bool {
+	return r.of == LeafArea
+}
+
+// ResultsDir is the folder of the record's workflow's results.
+func (r *Record) ResultsDir() string {
+	return ResultsDir(r.root, r.of)
 }
 
 // Save writes the record whole: beside itself, then moved into place, so
@@ -254,7 +358,7 @@ func (r *Record) Save() error {
 		return err
 	}
 
-	return writeWhole(r.path, append(data, '\n'))
+	return writeWhole(r.Path(), append(data, '\n'))
 }
 
 // writeWhole writes a file beside itself, then moves it into place, so it

@@ -154,9 +154,13 @@ func CustomID(rel string) string {
 	return string(runes[:maxCustomID-17]) + "~" + hex.EncodeToString(sum[:])[:16]
 }
 
-// batchKey is a batch's Idempotency-Key: its photos and their attempts.
-func batchKey(photos []folder.Send) string {
+// batchKey is a batch's Idempotency-Key: its photos and their attempts,
+// and its workflow but the leaf area, as IdempotencyKey's.
+func batchKey(workflow string, photos []folder.Send) string {
 	hash := sha256.New()
+	if workflow != folder.LeafArea {
+		hash.Write([]byte(workflow + "\n"))
+	}
 	for _, send := range photos {
 		hash.Write([]byte(send.Rel + "\n" + send.SHA256 + "\n" + strconv.Itoa(send.Attempt) + "\n"))
 	}
@@ -173,7 +177,7 @@ func (r *runner) makeBatch(ctx context.Context, job *batchJob) {
 		}
 		items[i] = api.NewBatchItem{CustomID: CustomID(send.Rel), ContentType: send.Type, SizeBytes: send.Size, Metadata: map[string]string{"file": file}}
 	}
-	batch, err := r.client.CreateBatch(ctx, api.NewBatch{Workflow: r.opts.Workflow, Items: items, IdempotencyKey: batchKey(job.photos)})
+	batch, err := r.client.CreateBatch(ctx, api.NewBatch{Workflow: r.opts.Workflow, Items: items, IdempotencyKey: batchKey(r.opts.Workflow, job.photos)})
 	r.heard(err)
 	var apiErr *api.Error
 	switch {

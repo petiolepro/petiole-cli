@@ -114,7 +114,7 @@ func TestAPhotoGivenAloneIsCheckedInItsFolder(t *testing.T) {
 
 func TestTheRecordIsKeptWholeBesideThePhotos(t *testing.T) {
 	root := t.TempDir()
-	record, err := LoadRecord(root)
+	record, err := LoadRecord(root, LeafArea)
 	if err != nil || len(record.Photos) != 0 {
 		t.Fatalf("a folder with no record: %+v, %v", record, err)
 	}
@@ -124,7 +124,7 @@ func TestTheRecordIsKeptWholeBesideThePhotos(t *testing.T) {
 	if err := record.Save(); err != nil {
 		t.Fatal(err)
 	}
-	again, err := LoadRecord(root)
+	again, err := LoadRecord(root, LeafArea)
 	if err != nil || again.API != record.API || again.Photos["a.jpg"].Analysis != "ana_1" || !again.Photos["a.jpg"].Running() {
 		t.Fatalf("read back: %+v, %v", again, err)
 	}
@@ -134,7 +134,7 @@ func TestTheRecordIsKeptWholeBesideThePhotos(t *testing.T) {
 	}
 
 	write(t, root, "Petiole/sent.json", `{"version":2,"photos":{}}`)
-	if _, err := LoadRecord(root); err == nil {
+	if _, err := LoadRecord(root, LeafArea); err == nil {
 		t.Fatal("a record of another version was read")
 	}
 }
@@ -155,7 +155,7 @@ func TestThePlanSendsTheNewTheChangedAndTheFailed(t *testing.T) {
 		}
 		return sum
 	}
-	record, _ := LoadRecord(root)
+	record, _ := LoadRecord(root, LeafArea)
 	record.Photos = map[string]*Entry{
 		"measured.jpg":  {SHA256: digest("measured"), Attempt: 1, Analysis: "ana_1", Status: StatusSucceeded},
 		"no-pad.jpg":    {SHA256: digest("no-pad"), Attempt: 1, Analysis: "ana_2", Status: StatusCancelled},
@@ -193,7 +193,7 @@ func TestThePlanTrustsTheRecordedDigestOfAnUnchangedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	check, _ := Scan(root, takes)
-	record, _ := LoadRecord(root)
+	record, _ := LoadRecord(root, LeafArea)
 	record.Photos["a.jpg"] = &Entry{SHA256: "recorded", Bytes: 4, ModTime: when.Format(time.RFC3339Nano), Attempt: 1, Status: StatusSucceeded}
 
 	if plan := record.Plan(check, false); plan.Measured != 1 || len(plan.Send) != 0 {
@@ -205,5 +205,51 @@ func TestThePlanTrustsTheRecordedDigestOfAnUnchangedFile(t *testing.T) {
 	check, _ = Scan(root, takes)
 	if plan := record.Plan(check, false); len(plan.Send) != 1 || !plan.Send[0].Again {
 		t.Fatalf("a file touched since was not read again: %+v", plan)
+	}
+}
+
+// The leaf area's record is Out's own, as 0.2.0 and the folder runner
+// keep it; any other workflow's is in a folder of its own, and a folder
+// is found measured by either.
+func TestEachWorkflowHasARecordOfItsOwn(t *testing.T) {
+	root := t.TempDir()
+	if got := RecordPath(root, LeafArea); got != filepath.Join(root, "Petiole", "sent.json") {
+		t.Errorf("the leaf area's record is %s", got)
+	}
+	if got := RecordPath(root, "image_quality_v1"); got != filepath.Join(root, "Petiole", "image_quality_v1", "sent.json") {
+		t.Errorf("image_quality_v1's record is %s", got)
+	}
+	for _, id := range []string{"", "..", "a/b", `a\b`, ".hidden", "marked", "-x"} {
+		if ValidWorkflow(id) {
+			t.Errorf("%q may name a workflow's folder", id)
+		}
+		if _, err := LoadRecord(root, id); err == nil {
+			t.Errorf("a record of %q was loaded", id)
+		}
+	}
+
+	inside := filepath.Join(root, "plot 1")
+	os.MkdirAll(inside, 0o755)
+	if _, found := FindRoot(inside, ""); found {
+		t.Fatal("a folder never measured was found measured")
+	}
+	quality, _ := LoadRecord(root, "image_quality_v1")
+	if err := quality.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if found, ok := FindRoot(inside, ""); !ok || found != root {
+		t.Fatalf("FindRoot = %s, %v", found, ok)
+	}
+	if _, ok := FindRoot(inside, LeafArea); ok {
+		t.Fatal("a folder with no record of the leaf area was found measured by it")
+	}
+	leaf, _ := LoadRecord(root, LeafArea)
+	leaf.Save()
+	os.MkdirAll(filepath.Join(root, "Petiole", "calibration_v1"), 0o755)
+	if got := Recorded(root); !slices.Equal(got, []string{LeafArea, "image_quality_v1"}) {
+		t.Errorf("Recorded = %v", got)
+	}
+	if quality.Root() != root || quality.Of() != "image_quality_v1" || quality.KeepsLeaves() || !leaf.KeepsLeaves() {
+		t.Errorf("the record of image_quality_v1 is of %s at %s", quality.Of(), quality.Root())
 	}
 }

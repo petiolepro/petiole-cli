@@ -81,7 +81,7 @@ func TestARunAskedToEndStopsAndKeepsWhatWasSent(t *testing.T) {
 			// signal comes once it is, so the test is of a run under way
 			// and not of a send cut short, which is the next run's to find.
 			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
-				if record, err := folder.LoadRecord(dir); err == nil && record.Photos["leaf.jpg"] != nil {
+				if record, err := folder.LoadRecord(dir, folder.LeafArea); err == nil && record.Photos["leaf.jpg"] != nil {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -108,11 +108,11 @@ func TestARunAskedToEndStopsAndKeepsWhatWasSent(t *testing.T) {
 					t.Errorf("the output lacks %q:\n%s%s", line, stdout.String(), stderr.String())
 				}
 			}
-			record, err := folder.LoadRecord(dir)
+			record, err := folder.LoadRecord(dir, folder.LeafArea)
 			if err != nil || record.Photos["leaf.jpg"] == nil || record.Photos["leaf.jpg"].Analysis != "ana_01" {
 				t.Errorf("the analysis sent is not in the record: %+v, %v", record, err)
 			}
-			if _, err := os.Stat(folder.TablePath(dir)); err != nil {
+			if _, err := os.Stat(folder.TablePath(dir, folder.LeafArea)); err != nil {
 				t.Errorf("no table was written: %v", err)
 			}
 		})

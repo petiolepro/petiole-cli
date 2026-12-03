@@ -8,20 +8,31 @@ import (
 )
 
 // open opens the folder of results of the measured folder it is run in,
-// or of the one given: the table and the marked photos, in the system's
-// file manager. A folder inside a measured one opens that one's.
-func open(env Env, paths []string) int {
+// or of the one given: the tables and the marked photos, in the system's
+// file manager; with a workflow, that workflow's alone. A folder inside a
+// measured one opens that one's.
+func open(env Env, workflow string, paths []string) int {
 	dir := "."
 	if len(paths) == 1 {
 		dir = paths[0]
 	}
-	root, found := folder.FindRoot(dir)
+	if !workflowNamed(env, "petiole open", workflow) {
+		return ExitUsage
+	}
+	root, found := folder.FindRoot(dir, workflow)
 	if !found {
 		where, _ := filepath.Abs(dir)
-		fmt.Fprintf(env.Stderr, "petiole open: nothing was measured in %s, nor in a folder above it. Run petiole measure there first.\n", where)
+		what := "nothing was measured"
+		if workflow != "" {
+			what = "nothing was measured with " + workflow
+		}
+		fmt.Fprintf(env.Stderr, "petiole open: %s in %s, nor in a folder above it. Run petiole measure there first.\n", what, where)
 		return ExitFailed
 	}
 	results := filepath.Join(root, folder.Out)
+	if workflow != "" {
+		results = folder.ResultsDir(root, workflow)
+	}
 	if env.Open == nil {
 		fmt.Fprintln(env.Stdout, results)
 		return ExitOK

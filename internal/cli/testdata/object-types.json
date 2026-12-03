@@ -1,0 +1,223 @@
+{
+ "version": 1,
+ "standardProperties": [
+  "mask",
+  "cutout"
+ ],
+ "propertyTemplates": {
+  "bbox": {
+   "label": "Bounding box",
+   "type": "geometry_bbox",
+   "valueShape": "{\"x\": number, \"y\": number, \"width\": number, \"height\": number, \"unit\": \"pixel\" | \"normalized\"}"
+  },
+  "polygon": {
+   "label": "Polygon",
+   "type": "geometry_polygon",
+   "valueShape": "[{\"x\": number, \"y\": number}, ...]"
+  },
+  "polygons": {
+   "label": "Outline",
+   "type": "geometry_multipolygon",
+   "valueShape": "[[{\"x\": number, \"y\": number}, ...], ...]: one polygon per part, the largest first, x and y as fractions of the frame's width and height"
+  },
+  "mask": {
+   "label": "Mask",
+   "type": "media_mask",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/tiff"
+   ]
+  },
+  "cutout": {
+   "label": "Cutout",
+   "type": "media_image",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/jpeg",
+    "image/avif"
+   ]
+  }
+ },
+ "objectTypes": {
+  "leaf": {
+   "label": "Leaf",
+   "pluralLabel": "Leaves",
+   "description": "A detected or measured individual leaf object.",
+   "version": 2,
+   "includeProperties": [
+    "bbox",
+    "polygons"
+   ],
+   "properties": {
+    "area_cm2": {
+     "label": "Area",
+     "type": "number",
+     "unit": "cm2"
+    },
+    "perimeter_cm": {
+     "label": "Perimeter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "confidence": {
+     "label": "Detection confidence",
+     "type": "percentage",
+     "unit": "ratio"
+    }
+   }
+  },
+  "calibration_pad": {
+   "label": "Calibration pad",
+   "pluralLabel": "Calibration pads",
+   "description": "The calibration pad in a photo: the markers found on it, the scale it gives, the camera's tilt estimated from it, how well the markers fit, its share of the frame, and whether a measurement can trust it.",
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "markers_found": {
+     "label": "Markers found",
+     "type": "integer",
+     "required": true,
+     "min": 4
+    },
+    "marker_ids": {
+     "label": "Markers",
+     "type": "integer_list",
+     "required": true,
+     "min": 1
+    },
+    "scale_px_per_cm": {
+     "label": "Scale",
+     "type": "number",
+     "unit": "px/cm",
+     "required": true,
+     "min": 0
+    },
+    "tilt_deg": {
+     "label": "Tilt (estimated)",
+     "type": "number",
+     "unit": "degree",
+     "required": true,
+     "min": 0,
+     "max": 90
+    },
+    "reprojection_error_px": {
+     "label": "Marker fit error",
+     "type": "number",
+     "unit": "px",
+     "required": true,
+     "min": 0
+    },
+    "coverage": {
+     "label": "Share of the frame",
+     "type": "percentage",
+     "unit": "ratio"
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "calibrated",
+      "retake"
+     ]
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "tilted"
+     ]
+    }
+   }
+  },
+  "photo": {
+   "label": "Photo",
+   "pluralLabel": "Photos",
+   "description": "A photo as a whole: how sharp, how exposed and how large it is, whether the calibration pad and a plant are in it, and whether it can be measured.",
+   "properties": {
+    "sharpness": {
+     "label": "Sharpness",
+     "type": "number",
+     "required": true,
+     "min": 0
+    },
+    "mean_luminance": {
+     "label": "Brightness",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_shadows": {
+     "label": "Share clipped dark",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_highlights": {
+     "label": "Share clipped bright",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "megapixels": {
+     "label": "Size",
+     "type": "number",
+     "unit": "MP",
+     "required": true,
+     "min": 0
+    },
+    "long_side_px": {
+     "label": "Long side",
+     "type": "integer",
+     "unit": "px",
+     "required": true,
+     "min": 1
+    },
+    "plant_fraction": {
+     "label": "Share that is plant green",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "pad": {
+     "label": "Calibration pad",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "found",
+      "partial",
+      "missing"
+     ]
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "measurable",
+      "retake"
+     ]
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "blurred",
+      "too_dark",
+      "too_bright",
+      "too_small",
+      "pad_missing",
+      "pad_partly_in_frame",
+      "no_plant"
+     ]
+    }
+   }
+  }
+ }
+}

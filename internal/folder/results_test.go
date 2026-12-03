@@ -1,6 +1,7 @@
 package folder
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
 	"os"
@@ -109,7 +110,7 @@ func TestTheTableHasARowForEveryPhotoAndWhy(t *testing.T) {
 	for _, rel := range []string{"measured.jpg", "running.jpg", "failed.jpg", "refused.jpg", "unread.jpg", "gone.jpg", "held.jpg", "never.jpg"} {
 		check.Photos = append(check.Photos, Photo{Rel: rel})
 	}
-	record, _ := LoadRecord(root)
+	record, _ := LoadRecord(root, LeafArea)
 	two := []Leaf{{Leaf: 2, AreaCM2: float(5.5)}, {Leaf: 1, AreaCM2: float(10), PerimeterCM: float(12), ScalePxPerCM: float(20.25), Confidence: float(0.9)}}
 	record.Photos = map[string]*Entry{
 		"measured.jpg": {Analysis: "ana_1", Status: StatusSucceeded, Leaves: &two, Marked: "marked/measured.jpg"},
@@ -120,7 +121,7 @@ func TestTheTableHasARowForEveryPhotoAndWhy(t *testing.T) {
 		"gone.jpg":     {Analysis: "ana_5", Status: StatusSucceeded, ResultGone: true},
 	}
 
-	summary, err := WriteTable(check, record, []Left{{Rel: "held.jpg", Code: "daily_limit", Reason: "waits for the next day"}})
+	summary, err := WriteTable(check, record, []Left{{Rel: "held.jpg", Code: "daily_limit", Reason: "waits for the next day"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,5 +144,74 @@ z.heic,,,,,,not_measured,image_type_not_allowed: HEIC,
 	}
 	if summary.Measured != 1 || summary.Marked != 1 || summary.Leaves != 2 || summary.NotMeasured != 8 || summary.Why[CodeTypeNotTaken] != 2 {
 		t.Fatalf("summary = %+v", summary)
+	}
+}
+
+func raw(text string) json.RawMessage { return json.RawMessage(text) }
+
+// Any other workflow's table is a row an object, its properties in the
+// columns named, under its own folder; the leaf area's is not touched.
+func TestAnotherWorkflowsTableIsARowAnObject(t *testing.T) {
+	root := t.TempDir()
+	check := Check{Root: root, Left: []Left{{Rel: "z.heic", Code: CodeTypeNotTaken, Reason: "HEIC"}}}
+	for _, rel := range []string{"good.jpg", "retake.jpg", "both.jpg", "empty.jpg", "unread.jpg", "cancelled.jpg"} {
+		check.Photos = append(check.Photos, Photo{Rel: rel})
+	}
+	record, _ := LoadRecord(root, "image_quality_v1")
+	photo := func(verdict, reasons string) Object {
+		return Object{Type: "photo", Properties: map[string]json.RawMessage{"sharpness": raw("812.5"), "pad": raw(`"found"`), "verdict": raw(`"` + verdict + `"`), "reasons": raw(reasons), "megapixels": raw("1e1")}}
+	}
+	pad := Object{Type: "calibration_pad", Properties: map[string]json.RawMessage{"markers_found": raw("4"), "marker_ids": raw("[0,1,2,3]"), "verdict": raw(`"calibrated"`), "reasons": raw("[]")}}
+	good, retake, both, none := []Object{photo("measurable", "[]")}, []Object{photo("retake", `["blurred","pad_missing"]`)}, []Object{photo("measurable", "[]"), pad}, []Object{}
+	record.Photos = map[string]*Entry{
+		"good.jpg":      {Analysis: "ana_1", Status: StatusSucceeded, Objects: &good},
+		"retake.jpg":    {Analysis: "ana_2", Status: StatusSucceeded, Objects: &retake},
+		"both.jpg":      {Analysis: "ana_3", Status: StatusSucceeded, Objects: &both},
+		"empty.jpg":     {Analysis: "ana_4", Status: StatusSucceeded, Objects: &none},
+		"unread.jpg":    {Analysis: "ana_5", Status: StatusSucceeded},
+		"cancelled.jpg": {Analysis: "ana_6", Status: StatusCancelled, Code: "image_unreadable", Reason: "The image could not be read."},
+	}
+
+	summary, err := WriteTable(check, record, nil, []string{"sharpness", "megapixels", "pad", "verdict", "reasons", "markers_found", "marker_ids"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if summary.Path != filepath.Join(root, "Petiole", "image_quality_v1", "results.csv") {
+		t.Fatalf("the table is at %s", summary.Path)
+	}
+	data, _ := os.ReadFile(summary.Path)
+	want := `file,object,sharpness,megapixels,pad,verdict,reasons,markers_found,marker_ids,status,reason,analysis
+both.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_3
+both.jpg,calibration_pad,,,,calibrated,,4,0;1;2;3,measured,,ana_3
+cancelled.jpg,,,,,,,,,not_measured,image_unreadable: The image could not be read.,ana_6
+empty.jpg,,,,,,,,,not_measured,no_object: the analysis found nothing,ana_4
+good.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_1
+retake.jpg,photo,812.5,10,found,retake,blurred;pad_missing,,,measured,,ana_2
+unread.jpg,,,,,,,,,not_measured,"result_not_read: measured, and the result is still to be read: run petiole measure again",ana_5
+z.heic,,,,,,,,,not_measured,image_type_not_allowed: HEIC,
+`
+	if string(data) != want {
+		t.Errorf("table:\n%s", data)
+	}
+	if summary.Measured != 3 || summary.Leaves != 0 || summary.Objects["photo"] != 3 || summary.Objects["calibration_pad"] != 1 || summary.NotMeasured != 4 {
+		t.Errorf("summary = %+v", summary)
+	}
+	if v := summary.Verdicts; v["photo"]["measurable"] != 2 || v["photo"]["retake"] != 1 || v["calibration_pad"]["calibrated"] != 1 {
+		t.Errorf("verdicts = %v", v)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Petiole", "results.csv")); !os.IsNotExist(err) {
+		t.Errorf("the leaf area's table was written: %v", err)
+	}
+}
+
+func TestACellIsTheValueAsATableHoldsIt(t *testing.T) {
+	for in, want := range map[string]string{
+		``: "", `null`: "", `"retake"`: "retake", `0.53`: "0.53", `12`: "12", `1e-3`: "0.001", `true`: "true",
+		`["blurred","no_plant"]`: "blurred;no_plant", `[]`: "", `[1,2.5]`: "1;2.5", `{"x": 1}`: `{"x":1}`,
+	} {
+		if got := Cell(raw(in)); got != want {
+			t.Errorf("Cell(%s) = %q, not %q", in, got, want)
+		}
 	}
 }

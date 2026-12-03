@@ -28,9 +28,12 @@ type ResultManifest struct {
 // ResultObject is one object measured, its properties named and typed by
 // its object type in the API's registry (GET /v1/object-types).
 type ResultObject struct {
-	ObjectType string                     `json:"objectType"`
-	ObjectID   string                     `json:"objectId"`
-	Properties map[string]json.RawMessage `json:"properties"`
+	ObjectType string `json:"objectType"`
+	// ObjectTypeVersion is the version of the object type its properties
+	// follow.
+	ObjectTypeVersion int                        `json:"objectTypeVersion"`
+	ObjectID          string                     `json:"objectId"`
+	Properties        map[string]json.RawMessage `json:"properties"`
 }
 
 // AnalysisResult reads an analysis's result. A result is kept 30 days;

@@ -86,6 +86,18 @@ func usable(env Env, name string, workflows []api.Workflow, id string) (api.Work
 	return api.Workflow{}, false
 }
 
+// workflowNamed says a --workflow given, or none, may name a folder of
+// results, which status and open look in without asking the API. When it
+// may not, that is said on stderr, under name.
+func workflowNamed(env Env, name, workflow string) bool {
+	if workflow == "" || folder.ValidWorkflow(workflow) {
+		return true
+	}
+	fmt.Fprintf(env.Stderr, "%s: %q names no workflow; petiole workflows lists the key's.\n", name, workflow)
+
+	return false
+}
+
 // filled is a workflow whose lists are empty, not missing, so that its
 // JSON says [] and never null.
 func filled(workflow api.Workflow) api.Workflow {

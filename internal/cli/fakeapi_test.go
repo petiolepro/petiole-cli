@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,10 +54,14 @@ type fakeAPI struct {
 	noList bool
 	// withoutLeafArea lists calibration_v1 alone.
 	withoutLeafArea bool
-	// outcomes end the photos they name as they say, in place of their
-	// bytes; results counts the results read.
-	outcomes map[string]fakeOutcome
-	results  int
+	// outcomes end the leaf area's photos they name as they say, in
+	// place of their bytes, and outcomesOf any other workflow's;
+	// results counts the results read.
+	outcomes   map[string]fakeOutcome
+	outcomesOf map[string]map[string]fakeOutcome
+	results    int
+	// registry is the object-types registry, testdata's.
+	registry []byte
 	// pauseAfter, when not 0, pauses the analyses once that many have
 	// ended.
 	pauseAfter int
@@ -65,7 +71,7 @@ type fakeAPI struct {
 	// cannot say so for a moment.
 	batchesDown bool
 	batches     map[string]*fakeBatch
-	batchKeys   map[string]string
+	batchKeys   map[string]fakeSent
 	// batchQuota is the batch photos the organisation may start today.
 	batchQuota   int
 	batchStarted int
@@ -80,9 +86,10 @@ type fakeAPI struct {
 
 // fakeBatch is a batch: its items, put to and then run, 10 at a time.
 type fakeBatch struct {
-	id, status, code, reason string
-	createdAt, endedAt       string
-	items                    []*fakeItem
+	id, workflow         string
+	status, code, reason string
+	createdAt, endedAt   string
+	items                []*fakeItem
 }
 
 type fakeItem struct {
@@ -106,6 +113,15 @@ type fakeOutcome struct {
 	Objects []json.RawMessage `json:"objects"`
 }
 
+// aPhoto is what image_quality_v1 finds of a photo with no outcome of its
+// own: a photo that can be measured.
+var aPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":1,"objectId":"photo","properties":{"sharpness":640.5,"mean_luminance":0.48,` +
+	`"clipped_shadows":0.002,"clipped_highlights":0.01,"megapixels":12.2,"long_side_px":4032,"plant_fraction":0.27,"pad":"found","verdict":"measurable","reasons":[]}}`)
+
+// fakeTakes are the workflows the fake takes analyses of, with the
+// object a photo of each holds when no outcome says otherwise.
+var fakeTakes = map[string]json.RawMessage{Workflow: aLeaf, "image_quality_v1": aPhoto}
+
 // aLeaf is the leaf of a photo with no outcome of its own: a square in
 // the middle of it, of 10 cm2.
 var aLeaf = json.RawMessage(`{"objectType":"leaf","objectTypeVersion":2,"objectId":"leaf_1","properties":{"area_cm2":10,"perimeter_cm":12.6,"confidence":0.9,` +
@@ -113,6 +129,7 @@ var aLeaf = json.RawMessage(`{"objectType":"leaf","objectTypeVersion":2,"objectI
 
 type fakeAnalysis struct {
 	id, file, ends string
+	workflow       string
 	status, code   string
 	reason         string
 	objects        []json.RawMessage
@@ -129,7 +146,13 @@ type fakeSent struct {
 
 func newFakeAPI(t *testing.T) *fakeAPI {
 	f := &fakeAPI{t: t, key: testKey, analyses: map[string]*fakeAnalysis{}, byKey: map[string]fakeSent{}, cap: 10, quota: 500, steps: 2,
-		batches: map[string]*fakeBatch{}, batchKeys: map[string]string{}, batchQuota: 5000}
+		batches: map[string]*fakeBatch{}, batchKeys: map[string]fakeSent{}, batchQuota: 5000}
+	// Read before a test moves to a folder of its own.
+	registry, err := os.ReadFile(filepath.Join("testdata", "object-types.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.registry = registry
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 
@@ -176,13 +199,16 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/workflows":
-		leafArea := `,{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true}}`
+		leafArea := `,{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf"],"algorithmVersion":"1.0.0"}`
 		if f.withoutLeafArea {
 			leafArea = ""
 		}
 		w.Write([]byte(`{"object":"list","data":[` +
-			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1000,"requiresCalibrationPad":true}}` +
+			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1000,"requiresCalibrationPad":true},"objectTypes":["calibration_pad"],"algorithmVersion":"1.0.0"},` +
+			`{"id":"image_quality_v1","object":"workflow","name":"Image quality","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":false},"objectTypes":["photo"],"algorithmVersion":"1.0.0"}` +
 			leafArea + `],"hasMore":false}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/object-types":
+		w.Write(f.registry)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/usage":
 		day := time.Now().UTC().Format(time.DateOnly)
 		if r.URL.Query().Get("from") != day || r.URL.Query().Get("to") != day {
@@ -240,7 +266,7 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file, _, err := r.FormFile("image")
-	if err != nil || r.FormValue("workflow") != Workflow {
+	if _, takes := fakeTakes[r.FormValue("workflow")]; err != nil || !takes {
 		f.problem(w, http.StatusBadRequest, "invalid_request", "image and workflow are required")
 		return
 	}
@@ -280,21 +306,12 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 	analysis := &fakeAnalysis{
 		id:        fmt.Sprintf("ana_%026d", f.next),
 		file:      metadata.File,
-		ends:      "succeeded",
+		workflow:  r.FormValue("workflow"),
 		status:    "queued",
 		left:      f.steps,
 		createdAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	switch outcome, ok := f.outcomes[metadata.File]; {
-	case ok:
-		analysis.ends, analysis.code, analysis.reason, analysis.objects = outcome.Status, outcome.Code, outcome.Reason, outcome.Objects
-	case bytes.Contains(data, []byte("cancel")):
-		analysis.ends, analysis.code, analysis.reason = "cancelled", "no_markers", "Why: no_markers."
-	case bytes.Contains(data, []byte("fail")):
-		analysis.ends, analysis.code, analysis.reason = "failed", "model_unavailable", "Why: model_unavailable."
-	default:
-		analysis.objects = []json.RawMessage{aLeaf}
-	}
+	f.ending(analysis, data)
 	f.analyses[analysis.id] = analysis
 	f.byKey[key] = fakeSent{id: analysis.id, fingerprint: fingerprint}
 	f.used++
@@ -303,8 +320,29 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(f.created(analysis))
 }
 
+// ending sets how an analysis ends: as the outcomes of its workflow say
+// for its file, else as its bytes say; a photo that succeeds holds its
+// workflow's object.
+func (f *fakeAPI) ending(a *fakeAnalysis, data []byte) {
+	outcomes := f.outcomes
+	if a.workflow != Workflow {
+		outcomes = f.outcomesOf[a.workflow]
+	}
+	a.ends = "succeeded"
+	switch outcome, ok := outcomes[a.file]; {
+	case ok:
+		a.ends, a.code, a.reason, a.objects = outcome.Status, outcome.Code, outcome.Reason, outcome.Objects
+	case bytes.Contains(data, []byte("cancel")):
+		a.ends, a.code, a.reason = "cancelled", "no_markers", "Why: no_markers."
+	case bytes.Contains(data, []byte("fail")):
+		a.ends, a.code, a.reason = "failed", "model_unavailable", "Why: model_unavailable."
+	default:
+		a.objects = []json.RawMessage{fakeTakes[a.workflow]}
+	}
+}
+
 func (f *fakeAPI) created(a *fakeAnalysis) map[string]any {
-	return map[string]any{"id": a.id, "object": "analysis", "workflow": Workflow, "status": "queued", "createdAt": a.createdAt,
+	return map[string]any{"id": a.id, "object": "analysis", "workflow": a.workflow, "status": "queued", "createdAt": a.createdAt,
 		"links": map[string]string{"self": "/v1/analyses/" + a.id, "result": "/v1/analyses/" + a.id + "/result"}}
 }
 
@@ -324,7 +362,7 @@ func (f *fakeAPI) read(a *fakeAnalysis) {
 }
 
 func (f *fakeAPI) view(a *fakeAnalysis) map[string]any {
-	view := map[string]any{"id": a.id, "object": "analysis", "workflow": Workflow, "status": a.status, "final": a.final,
+	view := map[string]any{"id": a.id, "object": "analysis", "workflow": a.workflow, "status": a.status, "final": a.final,
 		"code": nil, "reason": nil, "queuedAt": a.createdAt, "startedAt": nil, "finishedAt": nil, "metadata": map[string]string{"file": a.file}}
 	if a.status != "queued" {
 		view["startedAt"] = a.createdAt
@@ -340,14 +378,15 @@ func (f *fakeAPI) view(a *fakeAnalysis) map[string]any {
 }
 
 func (f *fakeAPI) list(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("workflow") != Workflow {
+	workflow := r.URL.Query().Get("workflow")
+	if _, takes := fakeTakes[workflow]; !takes {
 		f.t.Errorf("the list was asked for %s", r.URL.RawQuery)
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	after := r.URL.Query().Get("startingAfter")
 	ids := make([]string, 0, len(f.analyses))
-	for id := range f.analyses {
-		if after == "" || id < after {
+	for id, a := range f.analyses {
+		if a.workflow == workflow && (after == "" || id < after) {
 			ids = append(ids, id)
 		}
 	}
@@ -421,7 +460,8 @@ func (f *fakeAPI) makeBatch(w http.ResponseWriter, r *http.Request) {
 		Workflow string      `json:"workflow"`
 		Items    []*fakeItem `json:"items"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Workflow != Workflow || len(body.Items) == 0 || len(body.Items) > 1000 {
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if _, takes := fakeTakes[body.Workflow]; err != nil || !takes || len(body.Items) == 0 || len(body.Items) > 1000 {
 		f.problem(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("a batch is a workflow and 1 to 1000 items: %v", err))
 		return
 	}
@@ -433,10 +473,20 @@ func (f *fakeAPI) makeBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[item.CustomID] = true
 	}
+	// A key used again answers the batch it made, if the request is the
+	// same; another request with it is refused, as the API refuses it.
+	fingerprint := body.Workflow
+	for _, item := range body.Items {
+		fingerprint += "\n" + item.CustomID
+	}
 	key := r.Header.Get("Idempotency-Key")
-	if id, ok := f.batchKeys[key]; ok && key != "" {
+	if sent, ok := f.batchKeys[key]; ok && key != "" {
+		if sent.fingerprint != fingerprint {
+			f.problem(w, http.StatusConflict, "idempotency_key_mismatch", "Another request was made with this key.")
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(f.batchView(f.batches[id]))
+		json.NewEncoder(w).Encode(f.batchView(f.batches[sent.id]))
 		return
 	}
 	open := 0
@@ -450,12 +500,12 @@ func (f *fakeAPI) makeBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.next++
-	b := &fakeBatch{id: fmt.Sprintf("bat_%026d", f.next), status: "uploading", createdAt: time.Now().UTC().Format(time.RFC3339), items: body.Items}
+	b := &fakeBatch{id: fmt.Sprintf("bat_%026d", f.next), workflow: body.Workflow, status: "uploading", createdAt: time.Now().UTC().Format(time.RFC3339), items: body.Items}
 	for _, item := range b.items {
 		item.status = "pending"
 	}
 	f.batches[b.id] = b
-	f.batchKeys[key] = b.id
+	f.batchKeys[key] = fakeSent{id: b.id, fingerprint: fingerprint}
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(f.batchView(b))
 }
@@ -540,18 +590,9 @@ func (f *fakeAPI) startBatch(w http.ResponseWriter, b *fakeBatch) {
 				continue
 			}
 			f.next++
-			a := &fakeAnalysis{id: fmt.Sprintf("ana_%026d", f.next), file: item.Metadata.File, ends: "succeeded", status: "queued", left: f.steps,
+			a := &fakeAnalysis{id: fmt.Sprintf("ana_%026d", f.next), file: item.Metadata.File, workflow: b.workflow, status: "queued", left: f.steps,
 				createdAt: time.Now().UTC().Format(time.RFC3339), batch: b.id}
-			switch outcome, ok := f.outcomes[item.Metadata.File]; {
-			case ok:
-				a.ends, a.code, a.reason, a.objects = outcome.Status, outcome.Code, outcome.Reason, outcome.Objects
-			case bytes.Contains(item.data, []byte("cancel")):
-				a.ends, a.code, a.reason = "cancelled", "no_markers", "Why: no_markers."
-			case bytes.Contains(item.data, []byte("fail")):
-				a.ends, a.code, a.reason = "failed", "model_unavailable", "Why: model_unavailable."
-			default:
-				a.objects = []json.RawMessage{aLeaf}
-			}
+			f.ending(a, item.data)
 			f.analyses[a.id] = a
 			item.analysis = a
 		}
@@ -619,7 +660,7 @@ func (f *fakeAPI) batchView(b *fakeBatch) map[string]any {
 			counts["pending"]++
 		}
 	}
-	view := map[string]any{"id": b.id, "object": "batch", "workflow": Workflow, "status": b.status, "code": nil, "reason": nil, "counts": counts,
+	view := map[string]any{"id": b.id, "object": "batch", "workflow": b.workflow, "status": b.status, "code": nil, "reason": nil, "counts": counts,
 		"apiKeyId": "key_1", "userId": nil, "metadata": nil, "createdAt": b.createdAt, "expiresAt": "2026-12-01T00:00:00Z",
 		"startedAt": nil, "cancelRequestedAt": nil, "endedAt": nil, "links": map[string]string{}}
 	if b.code != "" {

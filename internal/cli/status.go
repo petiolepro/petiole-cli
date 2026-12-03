@@ -23,15 +23,22 @@ type statusJSON struct {
 	KeySource string           `json:"keySource,omitempty"`
 	API       string           `json:"api"`
 	Workflows []statusWorkflow `json:"workflows"`
-	// Folder is the folder's runs, when it has a record.
+	// Folder is the folder's runs of one workflow, when it has a record:
+	// the leaf area's, as in 0.3.0, or the one --workflow names; the
+	// first of Folders when it has no record of either.
 	Folder *statusFolder `json:"folder,omitempty"`
+	// Folders are its runs of each workflow it has a record of, the leaf
+	// area's first.
+	Folders []statusFolder `json:"folders,omitempty"`
 }
 
-// statusFolder is a folder's photos by where they stand, and its batches.
+// statusFolder is a folder's photos of one workflow by where they stand,
+// and its batches.
 type statusFolder struct {
-	Path    string        `json:"path"`
-	Photos  statusPhotos  `json:"photos"`
-	Batches []statusBatch `json:"batches"`
+	Path     string        `json:"path"`
+	Workflow string        `json:"workflow"`
+	Photos   statusPhotos  `json:"photos"`
+	Batches  []statusBatch `json:"batches"`
 	// Alone are the photos sent each as an analysis of its own, not in a
 	// batch: by an earlier version, or to an API without batches.
 	Alone *statusPhotos `json:"alone,omitempty"`
@@ -63,11 +70,14 @@ type statusWorkflow struct {
 
 // status says which key is kept and, by asking the API, what it may use;
 // and, in a folder that was measured, where its photos and its batches
-// stand.
-func status(ctx context.Context, env Env, asJSON bool, paths []string) int {
+// stand, of each workflow, or of the one given.
+func status(ctx context.Context, env Env, asJSON bool, workflow string, paths []string) int {
 	dir, given := ".", len(paths) == 1
 	if given {
 		dir = paths[0]
+	}
+	if !workflowNamed(env, "petiole status", workflow) {
+		return ExitUsage
 	}
 	base, account, err := origin(env)
 	if err != nil {
@@ -97,18 +107,27 @@ func status(ctx context.Context, env Env, asJSON bool, paths []string) int {
 		return ExitFailed
 	}
 
-	where, err := folderStatus(ctx, client, dir)
+	folders, err := folderStatus(ctx, client, dir, workflow)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole status:", err)
 		return ExitFailed
 	}
-	if where == nil && given {
-		fmt.Fprintf(env.Stderr, "petiole status: nothing was measured in %s, nor in a folder above it: none has %s.\n", dir, filepath.Join(folder.Out, folder.RecordName))
+	if len(folders) == 0 && given {
+		record := filepath.Join(folder.Out, folder.RecordName)
+		what := "nothing was measured"
+		if workflow != "" {
+			record = filepath.Join(filepath.FromSlash(folder.OutOf(workflow)), folder.RecordName)
+			what += " with " + workflow
+		}
+		fmt.Fprintf(env.Stderr, "petiole status: %s in %s, nor in a folder above it: none has %s.\n", what, dir, record)
 		return ExitFailed
 	}
 
 	if asJSON {
-		out := statusJSON{SignedIn: true, Key: Mask(key), KeySource: string(source), API: base, Workflows: []statusWorkflow{}, Folder: where}
+		out := statusJSON{SignedIn: true, Key: Mask(key), KeySource: string(source), API: base, Workflows: []statusWorkflow{}, Folders: folders}
+		if len(folders) > 0 {
+			out.Folder = &folders[0]
+		}
 		for _, workflow := range workflows {
 			out.Workflows = append(out.Workflows, statusWorkflow{ID: workflow.ID, Name: workflow.Name})
 		}
@@ -129,9 +148,7 @@ func status(ctx context.Context, env Env, asJSON bool, paths []string) int {
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\n", label, workflow.ID, workflow.Name)
 	}
-	if where != nil {
-		printFolder(table, where)
-	}
+	printFolders(table, folders)
 	table.Flush()
 
 	return ExitOK
@@ -169,19 +186,38 @@ func photoWords(p statusPhotos) string {
 // shownBatches bounds the batches status lists, the newest first.
 const shownBatches = 10
 
-// folderStatus is the folder's photos and batches as its record has them,
-// each batch that has not ended read again from the API; nil when the
-// folder has no record.
-func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusFolder, error) {
-	root, found := folder.FindRoot(dir)
+// folderStatus is the measured folder dir is in, of each workflow it has
+// a record of, or of the one given; none when it has no record.
+func folderStatus(ctx context.Context, client *api.Client, dir, workflow string) ([]statusFolder, error) {
+	root, found := folder.FindRoot(dir, workflow)
 	if !found {
 		return nil, nil
 	}
-	record, err := folder.LoadRecord(root)
-	if err != nil {
-		return nil, err
+	workflows := folder.Recorded(root)
+	if workflow != "" {
+		workflows = []string{workflow}
 	}
-	out := &statusFolder{Path: root, Batches: []statusBatch{}}
+	var folders []statusFolder
+	for _, id := range workflows {
+		one, err := workflowStatus(ctx, client, root, id)
+		if err != nil {
+			return nil, err
+		}
+		folders = append(folders, one)
+	}
+
+	return folders, nil
+}
+
+// workflowStatus is a folder's photos and batches as its record of a
+// workflow has them, each batch that has not ended read again from the
+// API.
+func workflowStatus(ctx context.Context, client *api.Client, root, workflow string) (statusFolder, error) {
+	record, err := folder.LoadRecord(root, workflow)
+	if err != nil {
+		return statusFolder{}, err
+	}
+	out := statusFolder{Path: root, Workflow: workflow, Batches: []statusBatch{}}
 	alone := statusPhotos{}
 	for _, entry := range record.Photos {
 		if entry.Analysis == "" && entry.Batch == "" {
@@ -214,8 +250,19 @@ func folderStatus(ctx context.Context, client *api.Client, dir string) (*statusF
 	return out, nil
 }
 
-func printFolder(table *tabwriter.Writer, where *statusFolder) {
-	fmt.Fprintf(table, "Folder\t%s: %s\n", where.Path, photoWords(where.Photos))
+// printFolders says the folder, then where its runs of each workflow
+// stand: its photos, its batches, and those sent alone.
+func printFolders(table *tabwriter.Writer, folders []statusFolder) {
+	for i, where := range folders {
+		if i == 0 {
+			fmt.Fprintf(table, "Folder\t%s\n", where.Path)
+		}
+		printFolder(table, where)
+	}
+}
+
+func printFolder(table *tabwriter.Writer, where statusFolder) {
+	fmt.Fprintf(table, "\t%s: %s\n", where.Workflow, photoWords(where.Photos))
 	for i, b := range where.Batches {
 		if i == shownBatches {
 			fmt.Fprintf(table, "\tand %d older\n", len(where.Batches)-shownBatches)

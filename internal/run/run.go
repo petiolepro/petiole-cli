@@ -147,6 +147,7 @@ type collect struct {
 type collected struct {
 	collect
 	leaves       []folder.Leaf
+	objects      []folder.Object
 	marked       string
 	note         string
 	code, reason string
@@ -364,11 +365,18 @@ func (r *runner) startSends(ctx context.Context) {
 	}
 }
 
-// IdempotencyKey is a photo's key for one attempt: a send repeated before
-// it was recorded, by a retry or by the next run, answers the analysis
-// the first made, and is counted once.
-func IdempotencyKey(rel, digest string, attempt int) string {
-	sum := sha256.Sum256([]byte(rel + "\n" + digest + "\n" + strconv.Itoa(attempt)))
+// IdempotencyKey is a photo's key for one attempt of a workflow: a send
+// repeated before it was recorded, by a retry or by the next run, answers
+// the analysis the first made, and is counted once. The API refuses a key
+// used for another request, so the same photo sent to two workflows has
+// two keys. The leaf area's keys are those of 0.2.0, which named no
+// workflow, so a run it began is followed on.
+func IdempotencyKey(workflow, rel, digest string, attempt int) string {
+	text := rel + "\n" + digest + "\n" + strconv.Itoa(attempt)
+	if workflow != folder.LeafArea {
+		text = workflow + "\n" + text
+	}
+	sum := sha256.Sum256([]byte(text))
 	return "petiole-cli-" + hex.EncodeToString(sum[:])[:48]
 }
 
@@ -395,7 +403,7 @@ func (r *runner) send(ctx context.Context, send folder.Send) outcome {
 		Workflow:       r.opts.Workflow,
 		Image:          api.Image{Name: filepath.Base(send.Path), Type: send.Type, Data: data},
 		Metadata:       map[string]string{"file": file},
-		IdempotencyKey: IdempotencyKey(send.Rel, send.SHA256, send.Attempt),
+		IdempotencyKey: IdempotencyKey(r.opts.Workflow, send.Rel, send.SHA256, send.Attempt),
 	})
 
 	return outcome{send: send, created: created, bytes: int64(len(data)), at: time.Now(), err: err}

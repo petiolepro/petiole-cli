@@ -64,15 +64,29 @@ type Env struct {
 func Run(ctx context.Context, args []string, env Env) int {
 	name, given := "", len(args) > 0
 	if given {
-		name, args = args[0], args[1:]
+		name = args[0]
 	}
 	command, found := find(name)
-	if !found || (given && command.Name == "") {
+	switch {
+	case !given:
+	case found && command.Name != "":
+		args = args[1:]
+	case !found && strings.HasPrefix(name, "-") && name != "-":
+		// A flag first is petiole alone's: petiole --workflow id.
+		command, found = find("")
+	default:
+		// petiole "" is no command, though petiole alone is named "".
+		found = false
+	}
+	if !found {
 		fmt.Fprintf(env.Stderr, "petiole: no command %q.\n\n%s", name, Usage())
 		return ExitUsage
 	}
 	// -h after a command is its usage, asked for: on stdout, and no error.
 	if asksHelp(args) {
+		if command.Name == "" {
+			return help(env, nil)
+		}
 		return help(env, []string{command.Name})
 	}
 	set, run := command.flagSet(env.Stderr)
@@ -220,7 +234,7 @@ func writeJSON(w io.Writer, value any) {
 // alone is petiole with no command: in a terminal, with a key kept, the
 // live view of the folder it is run in, which sends nothing until Enter;
 // otherwise what petiole does.
-func alone(ctx context.Context, env Env) int {
+func alone(ctx context.Context, env Env, workflow string) int {
 	if env.Screen == nil {
 		fmt.Fprint(env.Stdout, Usage())
 		return ExitOK
@@ -231,7 +245,7 @@ func alone(ctx context.Context, env Env) int {
 			return ExitOK
 		}
 	}
-	s, code := prepare(ctx, env, "petiole", ".", 0, 0, false)
+	s, code := prepare(ctx, env, "petiole", ".", workflow, 0, 0, false)
 	if s == nil {
 		return code
 	}
