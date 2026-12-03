@@ -16,7 +16,7 @@ import (
 // The usage was typed by hand until the commands were a table (B1-C08);
 // written from the table, it is the same, but for two lines corrected
 // then: status says which key is kept, not whose, and help also prints a
-// command's usage.
+// command's usage. Since then it has gained workflows (B1-C10).
 func TestTheUsageIsWhatItWasWhenTyped(t *testing.T) {
 	want, err := os.ReadFile("testdata/usage.txt")
 	if err != nil {
@@ -120,7 +120,7 @@ func TestTheReferenceHasEveryCommandAndFlag(t *testing.T) {
 			t.Errorf("%s: the usage prints the flags %v, the reference lists %v", command.Name, printed, listed)
 		}
 	}
-	if want := []string{"", "login", "measure", "status", "open", "logout", "version", "help"}; !slices.Equal(names, want) {
+	if want := []string{"", "login", "measure", "status", "workflows", "open", "logout", "version", "help"}; !slices.Equal(names, want) {
 		t.Errorf("the reference's commands are %q, not %q", names, want)
 	}
 	if code := f.run("upload"); code != ExitUsage {

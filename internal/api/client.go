@@ -63,6 +63,10 @@ type Workflow struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Inputs      WorkflowInputs `json:"inputs"`
+	// ObjectTypes are the object types its results hold, such as leaf.
+	ObjectTypes []string `json:"objectTypes"`
+	// AlgorithmVersion is the version of the measurement it runs now.
+	AlgorithmVersion string `json:"algorithmVersion"`
 }
 
 // WorkflowInputs is what a workflow takes.

@@ -59,6 +59,8 @@ type fixture struct {
 	// accepted is the one key the API takes; calls counts its requests.
 	accepted string
 	calls    int
+	// workflows is the API's list of workflows, when not the fixture's two.
+	workflows string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -70,6 +72,10 @@ func newFixture(t *testing.T) *fixture {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"type":"https://docs.petiole.pro/errors/authentication_required","title":"An API key is required.","status":401,"code":"authentication_required","requestId":"req_01"}`))
+			return
+		}
+		if f.workflows != "" {
+			w.Write([]byte(f.workflows))
 			return
 		}
 		w.Write([]byte(`{"object":"list","data":[` +
@@ -260,7 +266,7 @@ func TestStatusWithoutAKeySaysHowToSignIn(t *testing.T) {
 
 	code := f.run("status")
 
-	if code != ExitFailed || f.calls != 0 || !strings.Contains(f.stdout.String(), "Not signed in. Run `petiole login`") {
+	if code != ExitFailed || f.calls != 0 || !strings.Contains(f.stdout.String(), "Not signed in. Run `petiole login` with a key from "+KeysPage+", or give one in the PETIOLE_API_KEY variable.") {
 		t.Fatalf("exit %d, %d calls:\n%s", code, f.calls, f.output())
 	}
 

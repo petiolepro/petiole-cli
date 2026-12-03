@@ -34,7 +34,7 @@ func TestWorkflowsReadsEveryPageWithTheKey(t *testing.T) {
 		queries = append(queries, r.URL.RawQuery)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("startingAfter") == "" {
-			w.Write([]byte(`{"object":"list","data":[{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"Area of each leaf.","extra":1}],"hasMore":true}`))
+			w.Write([]byte(`{"object":"list","data":[{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"Area of each leaf.","objectTypes":["leaf"],"algorithmVersion":"1.0.0","extra":1}],"hasMore":true}`))
 			return
 		}
 		w.Write([]byte(`{"object":"list","data":[{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"The pad."}],"hasMore":false}`))
@@ -47,7 +47,8 @@ func TestWorkflowsReadsEveryPageWithTheKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(workflows) != 2 || workflows[0].ID != "leaf_area_v1" || workflows[0].Name != "Leaf area" || workflows[1].ID != "calibration_v1" {
+	if len(workflows) != 2 || workflows[0].ID != "leaf_area_v1" || workflows[0].Name != "Leaf area" || workflows[1].ID != "calibration_v1" ||
+		len(workflows[0].ObjectTypes) != 1 || workflows[0].ObjectTypes[0] != "leaf" || workflows[0].AlgorithmVersion != "1.0.0" {
 		t.Fatalf("workflows = %+v", workflows)
 	}
 	if len(queries) != 2 || queries[0] != "limit=100" || queries[1] != "limit=100&startingAfter=leaf_area_v1" {

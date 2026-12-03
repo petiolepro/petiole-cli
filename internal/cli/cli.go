@@ -119,6 +119,32 @@ func origin(env Env) (string, string, error) {
 	return raw, parsed.Host, nil
 }
 
+// signInWords say the two ways to give petiole a key: kept on this
+// computer, or in the environment, as in a script.
+var signInWords = "Run `petiole login` with a key from " + KeysPage + ", or give one in the " + credentials.EnvKey + " variable."
+
+// signedIn is a client of the API with the key kept, or the one of the
+// environment, and the API's origin. What stops it is said on stderr,
+// under name, and the client is then nil, with the code to exit with.
+func signedIn(env Env, name string) (*api.Client, string, int) {
+	base, account, err := origin(env)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
+		return nil, "", ExitUsage
+	}
+	key, _, err := env.Store(account).Get()
+	if errors.Is(err, credentials.ErrNoKey) {
+		fmt.Fprintf(env.Stderr, "%s: not signed in. %s\n", name, signInWords)
+		return nil, "", ExitFailed
+	}
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: the key kept on this computer could not be read: %v\n", name, err)
+		return nil, "", ExitFailed
+	}
+
+	return env.Client(base, key), base, ExitOK
+}
+
 // Mask shows a key by its kind and its last four characters, as the Keys
 // page does, and never more.
 func Mask(key string) string {

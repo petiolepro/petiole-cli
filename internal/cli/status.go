@@ -80,7 +80,7 @@ func status(ctx context.Context, env Env, asJSON bool, paths []string) int {
 		if asJSON {
 			writeJSON(env.Stdout, statusJSON{API: base, Workflows: []statusWorkflow{}})
 		} else {
-			fmt.Fprintln(env.Stdout, "Not signed in. Run `petiole login` with a key from "+KeysPage+".")
+			fmt.Fprintln(env.Stdout, "Not signed in. "+signInWords)
 		}
 		return ExitFailed
 	}

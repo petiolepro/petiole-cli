@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/petiolepro/petiole-cli/internal/api"
-	"github.com/petiolepro/petiole-cli/internal/credentials"
 	"github.com/petiolepro/petiole-cli/internal/folder"
 	"github.com/petiolepro/petiole-cli/internal/run"
 )
@@ -146,21 +145,11 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		fmt.Fprintf(env.Stderr, "%s: no folder or photo at %s.\n", name, path)
 		return nil, ExitUsage
 	}
-	base, account, err := origin(env)
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
-		return nil, ExitUsage
+	client, base, code := signedIn(env, name)
+	if client == nil {
+		return nil, code
 	}
-	key, _, err := env.Store(account).Get()
-	if errors.Is(err, credentials.ErrNoKey) {
-		fmt.Fprintf(env.Stderr, "%s: not signed in. Run `petiole login` with a key from %s.\n", name, KeysPage)
-		return nil, ExitFailed
-	}
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "%s: the key kept on this computer could not be read: %v\n", name, err)
-		return nil, ExitFailed
-	}
-	s := &session{env: env, base: base, client: env.Client(base, key), options: run.Defaults(Workflow), dailyLimit: dailyLimit}
+	s := &session{env: env, base: base, client: client, options: run.Defaults(Workflow), dailyLimit: dailyLimit}
 	if env.Run != nil {
 		s.options = env.Run(Workflow)
 	} else {
@@ -172,16 +161,8 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed
 	}
-	var ids []string
-	found := false
-	for _, workflow := range workflows {
-		ids = append(ids, workflow.ID)
-		if workflow.ID == Workflow {
-			s.workflow, found = workflow, true
-		}
-	}
-	if !found {
-		fmt.Fprintf(env.Stderr, "%s: this key may not use %s; it may use %s.\n", name, Workflow, orNothing(ids))
+	var found bool
+	if s.workflow, found = usable(env, name, workflows, Workflow); !found {
 		return nil, ExitFailed
 	}
 	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}

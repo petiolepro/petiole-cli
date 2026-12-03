@@ -123,6 +123,20 @@ func Commands() []Command {
 			},
 		},
 		{
+			Name:    "workflows",
+			Args:    "[workflow]",
+			MaxArgs: 1,
+			Summary: "list the workflows this key may use, and what each takes",
+			Exits: []ExitCode{
+				{ExitOK, "the key's workflows, or the one given, are listed; a key with none says so"},
+				{ExitFailed, "the workflow given is not one this key may use; or it could not ask the API, and said why"},
+			},
+			define: func(set *flag.FlagSet) runner {
+				asJSON := set.Bool("json", false, "print JSON, for a script")
+				return func(ctx context.Context, env Env, args []string) int { return listWorkflows(ctx, env, *asJSON, args) }
+			},
+		},
+		{
 			Name:    "open",
 			Args:    "[folder]",
 			MaxArgs: 1,
