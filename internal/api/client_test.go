@@ -67,7 +67,7 @@ func TestARefusedKeyIsTheAPIsProblem(t *testing.T) {
 	_, err := client.Workflows(context.Background())
 
 	var apiErr *Error
-	if !errors.As(err, &apiErr) || !Unauthorized(err) {
+	if !errors.As(err, &apiErr) || !Denied(err) {
 		t.Fatalf("error = %v, want the API's 401", err)
 	}
 	if apiErr.Code != "authentication_required" || apiErr.RequestID != "req_01" || apiErr.Detail != "The key is not one of ours." {

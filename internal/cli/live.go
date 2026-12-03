@@ -27,7 +27,7 @@ const frameEvery = 150 * time.Millisecond
 // starts at once and leaves at the end. Either way it says the run in
 // plain lines once the terminal is given back.
 func live(ctx context.Context, env Env, s *session, interactive bool) int {
-	model := tui.NewModel(Workflow, s.check.Root, s.checkSummary(), s.rels())
+	model := tui.NewModel(s.workflow.ID, s.check.Root, s.checkSummary(), s.rels())
 	model.Color = env.Getenv(EnvNoColor) == ""
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
@@ -175,7 +175,7 @@ func show(model *tui.Model, t *tally, event run.Event) {
 		model.Set(rel, tui.Queued, detail)
 	case run.Changed:
 		state := tui.Queued
-		if event.Entry.Status == "started" || event.Entry.Status == "running" {
+		if event.Entry.Status == folder.StatusStarted || event.Entry.Status == folder.StatusRunning {
 			state = tui.Running
 		}
 		model.Set(rel, state, event.Step)
@@ -307,7 +307,7 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 	case errors.Is(result.Err, context.Canceled):
 		return "Stopped. " + table
 	case result.Err != nil:
-		return "Stopped: " + explain(result.Err, s.base) + " " + table
+		return "Stopped: " + strings.TrimSuffix(stopWords(result.Err, s.base), ".") + ". " + table
 	case !executed:
 		return "Nothing new to send. " + table
 	}

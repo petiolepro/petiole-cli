@@ -44,6 +44,9 @@ type batchJob struct {
 	// ended then.
 	scanned time.Time
 	ended   int
+	// failing is since when its step has failed for a moment; zero when
+	// the last try did not.
+	failing time.Time
 }
 
 type putOutcome struct {
@@ -77,9 +80,9 @@ func (r *runner) followedBatch(follow folder.FollowBatch) *batchJob {
 		job.byID[CustomID(send.Rel)] = send
 	}
 	switch r.record.Batches[follow.ID].Status {
-	case "uploading":
+	case folder.BatchUploading:
 		job.stage = stageList
-	case "queued":
+	case folder.BatchQueued:
 		job.stage = stageStart
 	}
 
@@ -177,16 +180,16 @@ func (r *runner) makeBatch(ctx context.Context, job *batchJob) {
 	case err == nil:
 	case ctx.Err() != nil:
 		return
-	case errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusMethodNotAllowed):
+	case api.Absent(err):
 		// An API without batches: every photo goes alone.
 		r.withoutBatches()
 		return
-	case errors.As(err, &apiErr) && apiErr.Code == "concurrency_limit_exceeded":
+	case errors.As(err, &apiErr) && apiErr.Code == api.CodeConcurrencyLimit:
 		// The organisation has 5 batches open: wait for one to end.
 		job.at = time.Now().Add(max(apiErr.RetryAfter, 6*r.opts.Poll))
 		return
-	case errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden):
-		r.stop(apiErr)
+	case api.Denied(err):
+		r.stop(err)
 		return
 	case errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500:
 		for _, send := range job.photos {
@@ -240,9 +243,10 @@ func (r *runner) listUploads(ctx context.Context, job *batchJob) {
 	var apiErr *api.Error
 	switch {
 	case err == nil:
+		job.failing = time.Time{}
 	case ctx.Err() != nil:
 		return
-	case errors.As(err, &apiErr) && apiErr.Code == "batch_expired":
+	case errors.As(err, &apiErr) && apiErr.Code == api.CodeBatchExpired:
 		r.expired(job)
 		return
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict:
@@ -250,7 +254,7 @@ func (r *runner) listUploads(ctx context.Context, job *batchJob) {
 		job.stage = stageFollow
 		return
 	default:
-		job.at = time.Now().Add(r.opts.Poll)
+		r.failed(job, "its uploads could not be listed", err)
 		return
 	}
 	job.puts = nil
@@ -328,26 +332,24 @@ func (r *runner) startBatch(ctx context.Context, job *batchJob) {
 	var apiErr *api.Error
 	switch {
 	case err == nil:
+		job.failing = time.Time{}
 	case ctx.Err() != nil:
 		return
-	case errors.As(err, &apiErr) && apiErr.Code == "quota_exceeded":
+	case errors.As(err, &apiErr) && apiErr.Code == api.CodeQuotaExceeded:
 		// Nothing started: the batch waits, until it expires a day after
 		// it was made, and the sending stops.
 		r.result.Quota = apiErr
 		r.stopped = true
 		return
-	case errors.As(err, &apiErr) && apiErr.Code == "batch_expired":
+	case errors.As(err, &apiErr) && apiErr.Code == api.CodeBatchExpired:
 		r.expired(job)
 		return
-	case errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden):
-		r.stop(apiErr)
-		return
 	default:
-		job.at = time.Now().Add(r.opts.Poll)
+		r.failed(job, "it could not be started", err)
 		return
 	}
 	r.record.Batches[job.id] = BatchRecordOf(batch, len(job.photos))
-	if batch.Status == "queued" {
+	if batch.Status == folder.BatchQueued {
 		// A large batch starts a part at a time: asked again, it goes on.
 		job.at = time.Now().Add(r.opts.Poll)
 		r.save()
@@ -355,7 +357,7 @@ func (r *runner) startBatch(ctx context.Context, job *batchJob) {
 	}
 	for _, send := range job.photos {
 		if entry := r.record.Photos[send.Rel]; entry != nil && entry.Batch == job.id && (entry.Status == folder.StatusUploaded || entry.Status == folder.StatusUploading) {
-			entry.Status = "pending"
+			entry.Status = folder.StatusPending
 		}
 	}
 	r.save()
@@ -363,11 +365,50 @@ func (r *runner) startBatch(ctx context.Context, job *batchJob) {
 	job.stage = stageFollow
 }
 
+// failed takes the error of a batch's step that the step has no answer
+// of its own to. The key refused stops the run, and so does a batch the
+// API has not for this key, or an answer that asking again will not
+// change. A moment's failure is tried again at the next poll, for
+// Options.Lost at most: a step is never asked for without end.
+func (r *runner) failed(job *batchJob, what string, err error) {
+	var apiErr *api.Error
+	switch {
+	case api.Denied(err):
+		r.stop(err)
+	case api.Missing(err):
+		r.stop(&BatchMissingError{Batch: job.id, Record: r.record.Path()})
+	case errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 &&
+		apiErr.Status != http.StatusRequestTimeout && apiErr.Status != http.StatusTooManyRequests:
+		r.stop(fmt.Errorf("batch %s: %s: %w", job.id, what, err))
+	case job.failing.IsZero():
+		job.failing = time.Now()
+		job.at = time.Now().Add(r.opts.Poll)
+	case time.Since(job.failing) > r.opts.Lost:
+		r.stop(fmt.Errorf("batch %s: %s for %s: %w", job.id, what, time.Since(job.failing).Round(time.Second), err))
+	default:
+		job.at = time.Now().Add(r.opts.Poll)
+	}
+}
+
+// BatchMissingError: the API has no batch of the record's for this key.
+// A batch is never deleted, so it is another organisation's: the folder
+// was sent with a key of that one.
+type BatchMissingError struct {
+	Batch string
+	// Record is where the folder's record is kept.
+	Record string
+}
+
+func (e *BatchMissingError) Error() string {
+	return fmt.Sprintf("the API has no batch %s for this key: the folder was sent with a key of another organisation. "+
+		"Sign in with a key of that organisation to follow it; or move %s away, and the folder's photos are sent afresh", e.Batch, e.Record)
+}
+
 // expired: a batch not started within a day. Its photos are sent again by
 // the next run.
 func (r *runner) expired(job *batchJob) {
 	if record := r.record.Batches[job.id]; record != nil {
-		record.Status = "expired"
+		record.Status = folder.BatchExpired
 	}
 	r.save()
 	for _, send := range job.photos {
@@ -386,29 +427,32 @@ func (r *runner) followBatches(ctx context.Context) {
 		}
 		batch, err := r.client.Batch(ctx, job.id)
 		r.heard(err)
-		var apiErr *api.Error
 		switch {
 		case err == nil:
-		case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
-			job.stage = stageDone
-			continue
-		case errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden):
-			r.stop(apiErr)
+		case ctx.Err() != nil:
 			return
 		default:
+			r.failed(job, "it could not be read", err)
 			continue
 		}
 		record := BatchRecordOf(batch, len(job.photos))
 		r.record.Batches[job.id] = record
-		final := batch.Final()
+		final := record.Final()
 		moved := batch.Counts.Ended() != job.ended || job.scanned.IsZero()
 		if !final && !(moved && time.Since(job.scanned) >= r.opts.ItemScan) {
+			job.failing = time.Time{}
 			r.touch()
 			continue
 		}
 		items, err := r.client.BatchItems(ctx, job.id)
 		r.heard(err)
-		if err != nil {
+		switch {
+		case err == nil:
+			job.failing = time.Time{}
+		case ctx.Err() != nil:
+			return
+		default:
+			r.failed(job, "its photos could not be read", err)
 			continue
 		}
 		job.scanned, job.ended = time.Now(), batch.Counts.Ended()
@@ -440,7 +484,7 @@ func (r *runner) takeItems(job *batchJob, items []api.BatchItem, batch *folder.B
 			(status == folder.StatusFailed && batch.Final())
 		if !ended {
 			if status == folder.StatusFailed {
-				status = "running"
+				status = folder.StatusRunning
 			}
 			if entry.Status != status {
 				entry.Status = status

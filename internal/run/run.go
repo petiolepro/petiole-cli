@@ -442,11 +442,11 @@ func (r *runner) took(ctx context.Context, o outcome) {
 		r.pending = append([]folder.Send{send}, r.pending...)
 	case !errors.As(o.err, &apiErr):
 		r.later(send, o.err.Error())
-	case apiErr.Code == "quota_exceeded":
+	case apiErr.Code == api.CodeQuotaExceeded:
 		r.pending = append([]folder.Send{send}, r.pending...)
 		r.result.Quota = apiErr
 		r.stopped = true
-	case apiErr.Code == "concurrency_limit_exceeded":
+	case apiErr.Code == api.CodeConcurrencyLimit:
 		// The organisation's other keys and users run analyses too.
 		r.pending = append([]folder.Send{send}, r.pending...)
 		wait := apiErr.RetryAfter
@@ -454,10 +454,10 @@ func (r *runner) took(ctx context.Context, o outcome) {
 			wait = 10 * time.Second
 		}
 		r.hold = time.Now().Add(wait)
-	case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden:
+	case api.Denied(apiErr):
 		r.pending = append([]folder.Send{send}, r.pending...)
 		r.stop(apiErr)
-	case apiErr.Code == "idempotency_key_mismatch":
+	case apiErr.Code == api.CodeIdempotencyKeyMismatch:
 		// Another request was made with this attempt's key: the next run
 		// sends with the next.
 		if old := r.record.Photos[send.Rel]; old != nil && old.SHA256 == send.SHA256 {
@@ -522,11 +522,12 @@ func (r *runner) poll(ctx context.Context) {
 			r.heard(err)
 			if err != nil {
 				var apiErr *api.Error
+				if api.Denied(err) {
+					r.stop(err)
+					return
+				}
 				if errors.As(err, &apiErr) {
 					switch apiErr.Status {
-					case http.StatusUnauthorized, http.StatusForbidden:
-						r.stop(apiErr)
-						return
 					case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 						r.listWorks = false
 					}
@@ -568,14 +569,14 @@ func (r *runner) poll(ctx context.Context) {
 		f.asked = now
 		analysis, err := r.client.Analysis(ctx, id)
 		r.heard(err)
-		var apiErr *api.Error
 		switch {
 		case err == nil:
 			found[id] = analysis
-		case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
-			found[id] = api.Analysis{ID: id, Status: folder.StatusFailed, Final: true, Code: "not_found", Reason: "The API no longer has this analysis."}
-		case errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden):
-			r.stop(apiErr)
+		case api.Missing(err):
+			// An analysis can be deleted, and is then sent again.
+			found[id] = api.Analysis{ID: id, Status: folder.StatusFailed, Final: true, Code: api.CodeNotFound, Reason: "The API no longer has this analysis."}
+		case api.Denied(err):
+			r.stop(err)
 			return
 		}
 	}

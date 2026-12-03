@@ -106,7 +106,7 @@ func Scan(path string, takes Takes) (Check, error) {
 			return nil
 		}
 		if err != nil {
-			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
+			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + ReasonOf(err)})
 			if entry != nil && entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -122,7 +122,7 @@ func Scan(path string, takes Takes) (Check, error) {
 		// lead back into this one.
 		info, err := os.Stat(file)
 		if err != nil {
-			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
+			check.Left = append(check.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + ReasonOf(err)})
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -140,7 +140,7 @@ func Scan(path string, takes Takes) (Check, error) {
 func (c *Check) take(rel, path string, info fs.FileInfo, takes Takes) {
 	kind, err := sniffFile(path)
 	if err != nil {
-		c.Left = append(c.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + reasonOf(err)})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeUnreadable, Reason: "could not be read: " + ReasonOf(err)})
 		return
 	}
 	named := imageExtensions[strings.ToLower(filepath.Ext(rel))]
@@ -157,7 +157,7 @@ func (c *Check) take(rel, path string, info fs.FileInfo, takes Takes) {
 				what += ", whatever its name"
 			}
 		}
-		c.Left = append(c.Left, Left{Rel: rel, Code: CodeTypeNotTaken, Reason: fmt.Sprintf("%s; %s takes %s", what, takes.Workflow, typeNames(takes.Types))})
+		c.Left = append(c.Left, Left{Rel: rel, Code: CodeTypeNotTaken, Reason: fmt.Sprintf("%s; %s takes %s", what, takes.Workflow, TypeNames(takes.Types))})
 	case takes.MaxBytes > 0 && info.Size() > takes.MaxBytes:
 		c.Left = append(c.Left, Left{Rel: rel, Code: CodeTooLarge, Reason: fmt.Sprintf("%s; %s takes up to %s", Size(info.Size()), takes.Workflow, Size(takes.MaxBytes))})
 	default:
@@ -246,8 +246,8 @@ func typeName(kind string) string {
 	return kind
 }
 
-// typeNames lists media types by name: "JPEG and PNG".
-func typeNames(kinds []string) string {
+// TypeNames lists media types by name: "JPEG and PNG".
+func TypeNames(kinds []string) string {
 	named := make([]string, len(kinds))
 	for i, kind := range kinds {
 		named[i] = typeName(kind)
@@ -286,9 +286,9 @@ func contains(list []string, value string) bool {
 	return false
 }
 
-// reasonOf is an error of the file system without the path it names,
+// ReasonOf is an error of the file system without the path it names,
 // which its line already shows.
-func reasonOf(err error) string {
+func ReasonOf(err error) string {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return pathErr.Err.Error()

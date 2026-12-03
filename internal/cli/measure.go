@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,7 +19,9 @@ import (
 )
 
 const (
-	// Workflow is what a photo is run through: the leaf area.
+	// Workflow is the workflow petiole measure runs a photo through: the
+	// leaf area. A session holds the workflow it measures with, as the
+	// API gave it, so nothing below prepare names this one.
 	Workflow = "leaf_area_v1"
 	// DefaultDailyLimit is an organisation's analyses a day on the
 	// platform unless it was raised, and DefaultBatchDailyLimit the
@@ -66,7 +67,7 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 		return ExitOK
 	}
 	if !s.hasFiles() {
-		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", Workflow)
+		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", s.workflow.ID)
 		return ExitFailed
 	}
 
@@ -116,6 +117,8 @@ func (s *session) plainRun(ctx context.Context) int {
 type session struct {
 	env  Env
 	base string
+	// workflow is what the photos are run through, as the API gave it.
+	workflow api.Workflow
 	// batches says the API takes batches, and the run sends them.
 	batches    bool
 	limitGiven bool
@@ -169,25 +172,33 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed
 	}
-	var workflow *api.Workflow
 	var ids []string
-	for i := range workflows {
-		ids = append(ids, workflows[i].ID)
-		if workflows[i].ID == Workflow {
-			workflow = &workflows[i]
+	found := false
+	for _, workflow := range workflows {
+		ids = append(ids, workflow.ID)
+		if workflow.ID == Workflow {
+			s.workflow, found = workflow, true
 		}
 	}
-	if workflow == nil {
+	if !found {
 		fmt.Fprintf(env.Stderr, "%s: this key may not use %s; it may use %s.\n", name, Workflow, orNothing(ids))
 		return nil, ExitFailed
 	}
-	s.takes = folder.Takes{Workflow: Workflow, Types: workflow.Inputs.MimeTypes, MaxBytes: workflow.Inputs.MaxSizeBytes}
+	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
 
 	// An API with batches sends the photos in them: they run together,
-	// and outside the day's analyses and the cap on those running.
-	if _, err := s.client.Batches(ctx); err == nil {
+	// and outside the day's analyses and the cap on those running. Only
+	// an API that has no batches at all sends each photo alone: one that
+	// could not say for a moment is not taken for one, since photos sent
+	// alone count against the day's analyses.
+	switch _, err := s.client.Batches(ctx); {
+	case err == nil:
 		s.batches = true
 		s.options.Batches = true
+	case api.Absent(err):
+	default:
+		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
+		return nil, ExitFailed
 	}
 	s.limitGiven = dailyLimit > 0
 	switch {
@@ -199,7 +210,7 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 	}
 
 	where, _ := filepath.Abs(path)
-	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, Workflow, typeList(s.takes.Types), folder.Size(s.takes.MaxBytes))
+	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, s.workflow.ID, folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
 	if s.check, err = folder.Scan(path, s.takes); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
 		return nil, ExitFailed
@@ -208,9 +219,9 @@ func prepare(ctx context.Context, env Env, name, path string, limit, dailyLimit 
 		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
 		return nil, ExitFailed
 	}
-	if (s.record.API != "" && s.record.API != base) || (s.record.Workflow != "" && s.record.Workflow != Workflow) {
+	if (s.record.API != "" && s.record.API != base) || (s.record.Workflow != "" && s.record.Workflow != s.workflow.ID) {
 		fmt.Fprintf(env.Stderr, "%s: %s records analyses of %s at %s, and this run is of %s at %s. Move it away to start afresh.\n",
-			name, s.record.Path(), s.record.Workflow, s.record.API, Workflow, base)
+			name, s.record.Path(), s.record.Workflow, s.record.API, s.workflow.ID, base)
 		return nil, ExitFailed
 	}
 	s.plan = s.record.Plan(s.check, again)
@@ -273,9 +284,9 @@ func (s *session) startWords() string {
 		words := fmt.Sprintf("Sending %d %s", send, plural(send, "photo", "photos"))
 		if s.batches {
 			batches := (send + api.MaxBatchItems - 1) / api.MaxBatchItems
-			words += fmt.Sprintf(" in %d %s of %s", batches, plural(batches, "batch", "batches"), Workflow)
+			words += fmt.Sprintf(" in %d %s of %s", batches, plural(batches, "batch", "batches"), s.workflow.ID)
 		} else {
-			words += " as analyses of " + Workflow
+			words += " as analyses of " + s.workflow.ID
 		}
 		parts = append(parts, words)
 	}
@@ -345,9 +356,9 @@ func (s *session) printStart() {
 // start writes the record before the first photo is sent, so a folder
 // that cannot take it is found before anything is.
 func (s *session) start() error {
-	s.record.API, s.record.Workflow = s.base, Workflow
+	s.record.API, s.record.Workflow = s.base, s.workflow.ID
 	if err := s.record.Save(); err != nil {
-		return fmt.Errorf("what is sent could not be recorded in %s: %v", filepath.Dir(s.record.Path()), reasonOf(err))
+		return fmt.Errorf("what is sent could not be recorded in %s: %v", filepath.Dir(s.record.Path()), folder.ReasonOf(err))
 	}
 	return nil
 }
@@ -362,14 +373,14 @@ func (s *session) finish(result run.Result) (folder.Summary, error) {
 	why := append(append(append([]folder.Left{}, s.notSent...), result.NotSent...), s.held...)
 	for _, rel := range result.Unsent {
 		if result.Quota != nil {
-			why = append(why, folder.Left{Rel: rel, Code: "quota_exceeded", Reason: "the day's analyses were used up; run petiole measure again after midnight UTC"})
+			why = append(why, folder.Left{Rel: rel, Code: api.CodeQuotaExceeded, Reason: "the day's analyses were used up; run petiole measure again after midnight UTC"})
 		} else {
 			why = append(why, folder.Left{Rel: rel, Code: folder.CodeNotSent, Reason: "the run stopped before it was sent; run petiole measure again"})
 		}
 	}
 	summary, err := folder.WriteTable(s.check, s.record, why)
 	if err != nil {
-		return summary, fmt.Errorf("the table could not be written to %s: %v", summary.Path, reasonOf(err))
+		return summary, fmt.Errorf("the table could not be written to %s: %v", summary.Path, folder.ReasonOf(err))
 	}
 	return summary, nil
 }
@@ -381,13 +392,23 @@ func printTable(env Env, summary folder.Summary) {
 	fmt.Fprintln(env.Stdout, tableWords(summary))
 }
 
+// counts are a run's photos by how they ended.
+type counts struct {
+	measured, notMeasured, failed, refused, notSent, notRun int
+	// sentAgain are those of notRun that the next run sends again
+	// unasked: a batch's stop keeps the others for --again.
+	sentAgain int
+	// unread are those of measured whose result is still to be read.
+	unread int
+}
+
 // tally counts a run's photos by how they ended, and says each in words.
 type tally struct {
-	counts map[string]int
+	counts counts
 }
 
 func newTally() *tally {
-	return &tally{counts: map[string]int{}}
+	return &tally{}
 }
 
 // take counts an event and says its photo's line; "" for an event that
@@ -399,26 +420,29 @@ func (t *tally) take(event run.Event) string {
 		case folder.StatusSucceeded:
 			// A measured photo has its line once its result is read.
 		case folder.StatusSkipped:
-			t.counts[folder.StatusSkipped]++
+			t.counts.notRun++
 			if event.Entry.Code != folder.CodeBatchStopped {
-				t.counts["skippedAgain"]++
+				t.counts.sentAgain++
 			}
 			return skippedWords(event.Entry)
+		case folder.StatusCancelled:
+			t.counts.notMeasured++
+			return endWords(event.Entry)
 		default:
-			t.counts[event.Entry.Status]++
+			t.counts.failed++
 			return endWords(event.Entry)
 		}
 	case run.Measured:
-		t.counts[folder.StatusSucceeded]++
+		t.counts.measured++
 		if event.Reason != "" && !event.Entry.ResultGone {
-			t.counts["unread"]++
+			t.counts.unread++
 		}
 		return measuredWords(event)
 	case run.Refused:
-		t.counts[folder.StatusRefused]++
+		t.counts.refused++
 		return "refused by the API: " + codeAndReason(event.Entry.Code, event.Entry.Reason)
 	case run.NotSent:
-		t.counts["notSent"]++
+		t.counts.notSent++
 		return "not sent: " + event.Reason
 	}
 
@@ -524,24 +548,10 @@ func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.
 	}
 }
 
-func sendWords(send, follow int) string {
-	switch {
-	case send > 0 && follow > 0:
-		return fmt.Sprintf("Sending %d %s as analyses of %s, and following %d of an earlier run", send, plural(send, "photo", "photos"), Workflow, follow)
-	case send > 0:
-		return fmt.Sprintf("Sending %d %s as analyses of %s", send, plural(send, "photo", "photos"), Workflow)
-	case follow > 0:
-		return fmt.Sprintf("Following %d %s of an earlier run", follow, plural(follow, "analysis", "analyses"))
-	}
-
-	return "Nothing to send"
-}
-
+// endWords says an analysis that ended without a measurement: cancelled,
+// the workflow's own answer for a photo it cannot measure, or failed.
 func endWords(entry folder.Entry) string {
-	switch entry.Status {
-	case folder.StatusSucceeded:
-		return "measured"
-	case folder.StatusCancelled:
+	if entry.Status == folder.StatusCancelled {
 		return "not measured: " + codeAndReason(entry.Code, entry.Reason)
 	}
 
@@ -563,20 +573,21 @@ func codeAndReason(code, reason string) string {
 }
 
 // summarise says how the run ended, and returns its exit code.
-func summarise(env Env, base string, record *folder.Record, result run.Result, counts map[string]int) int {
+func summarise(env Env, base string, record *folder.Record, result run.Result, c counts) int {
 	var parts []string
 	for _, part := range []struct {
-		key, words string
+		n     int
+		words string
 	}{
-		{folder.StatusSucceeded, "measured"},
-		{folder.StatusCancelled, "not measured"},
-		{folder.StatusFailed, "failed"},
-		{folder.StatusRefused, "refused"},
-		{"notSent", "not sent"},
-		{folder.StatusSkipped, "not run"},
+		{c.measured, "measured"},
+		{c.notMeasured, "not measured"},
+		{c.failed, "failed"},
+		{c.refused, "refused"},
+		{c.notSent, "not sent"},
+		{c.notRun, "not run"},
 	} {
-		if counts[part.key] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", counts[part.key], part.words))
+		if part.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", part.n, part.words))
 		}
 	}
 	head := "Done"
@@ -599,12 +610,7 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	case errors.Is(result.Err, context.Canceled):
 		fmt.Fprintln(env.Stdout, "Stopped.")
 	case result.Err != nil:
-		var apiErr *api.Error
-		if errors.As(result.Err, &apiErr) {
-			fmt.Fprintln(env.Stderr, "petiole measure:", explain(result.Err, base))
-		} else {
-			fmt.Fprintln(env.Stderr, "petiole measure:", result.Err)
-		}
+		fmt.Fprintln(env.Stderr, "petiole measure:", stopWords(result.Err, base))
 	}
 	if (running > 0 && result.Quota == nil) || unsent > 0 {
 		var what []string
@@ -618,16 +624,16 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 			fmt.Fprintf(env.Stdout, "%s: run `petiole measure` again to follow and send the rest.\n", capitalise(strings.Join(what, ", and ")))
 		}
 	}
-	if counts[folder.StatusFailed] > 0 || counts["notSent"] > 0 || counts["skippedAgain"] > 0 {
+	if c.failed > 0 || c.notSent > 0 || c.sentAgain > 0 {
 		fmt.Fprintln(env.Stdout, "The next run sends again the photos that failed or were not sent.")
 	}
-	if counts["unread"] > 0 {
-		fmt.Fprintf(env.Stdout, "The next run reads the %d %s not read now.\n", counts["unread"], plural(counts["unread"], "result", "results"))
+	if c.unread > 0 {
+		fmt.Fprintf(env.Stdout, "The next run reads the %d %s not read now.\n", c.unread, plural(c.unread, "result", "results"))
 	}
 	fmt.Fprintf(env.Stdout, "What was sent is recorded in %s, so the next run sends only what is new.\n", record.Path())
 
 	if result.Err != nil || result.Quota != nil || unsent > 0 || running > 0 ||
-		counts[folder.StatusFailed] > 0 || counts["notSent"] > 0 || counts["unread"] > 0 || counts[folder.StatusSkipped] > 0 {
+		c.failed > 0 || c.notSent > 0 || c.unread > 0 || c.notRun > 0 {
 		return ExitFailed
 	}
 
@@ -681,12 +687,12 @@ func batchLine(event run.Event) string {
 		return fmt.Sprintf("Batch %s started: the platform runs it whether this goes on or not.", event.Batch)
 	case run.BatchEnded:
 		switch {
-		case b.Status == "expired":
+		case b.Status == folder.BatchExpired:
 			return fmt.Sprintf("Batch %s expired before it started; the next run sends its photos again.", event.Batch)
 		case b.Code != "":
 			return fmt.Sprintf("Batch %s stopped, as more than half of its first 50 photos could not be measured: %s. %s. The photos it did not run cost nothing: check the photos, then petiole measure --again sends them.",
 				event.Batch, codeAndReason(b.Code, b.Reason), capitalise(run.BatchWords(b)))
-		case b.Status == "cancelled":
+		case b.Status == folder.BatchCancelled:
 			return fmt.Sprintf("Batch %s was cancelled: %s.", event.Batch, run.BatchWords(b))
 		}
 		return fmt.Sprintf("Batch %s ended: %s.", event.Batch, run.BatchWords(b))
@@ -706,21 +712,6 @@ func skippedWords(entry folder.Entry) string {
 		return "not run: its batch was cancelled; the next run sends it again"
 	}
 	return "not run (" + entry.Code + ")"
-}
-
-func typeList(kinds []string) string {
-	upper := make([]string, len(kinds))
-	for i, kind := range kinds {
-		upper[i] = strings.ToUpper(strings.TrimPrefix(kind, "image/"))
-	}
-	switch len(upper) {
-	case 0:
-		return "nothing"
-	case 1:
-		return upper[0]
-	}
-
-	return strings.Join(upper[:len(upper)-1], ", ") + " and " + upper[len(upper)-1]
 }
 
 func orNothing(ids []string) string {
@@ -745,13 +736,4 @@ func capitalise(text string) string {
 	}
 
 	return strings.ToUpper(text[:1]) + text[1:]
-}
-
-func reasonOf(err error) string {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		return pathErr.Err.Error()
-	}
-
-	return err.Error()
 }

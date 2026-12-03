@@ -71,6 +71,10 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "petiole: no command %q.\n\n%s", name, Usage())
 		return ExitUsage
 	}
+	// -h after a command is its usage, asked for: on stdout, and no error.
+	if asksHelp(args) {
+		return help(env, []string{command.Name})
+	}
 	set, run := command.flagSet(env.Stderr)
 	args, ok := parseArgs(env, set, args, command.MaxArgs)
 	if !ok {
@@ -78,6 +82,21 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 
 	return run(ctx, env, args)
+}
+
+// asksHelp says the arguments ask for the command's usage: -h or --help
+// among them, before any --.
+func asksHelp(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "--":
+			return false
+		case "-h", "-help", "--help":
+			return true
+		}
+	}
+
+	return false
 }
 
 // origin is the API's origin the command calls, and the account its key is
@@ -148,6 +167,22 @@ func explain(err error, origin string) string {
 	}
 
 	return text
+}
+
+// stopWords says what stopped a run: an answer of the API, explained,
+// after what the run was doing when it got it; or the error in its own
+// words, such as a record that could not be written.
+func stopWords(err error, origin string) string {
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) {
+		return err.Error()
+	}
+	words := explain(apiErr, origin)
+	if doing := strings.TrimRight(strings.TrimSuffix(err.Error(), apiErr.Error()), ": "); doing != "" && doing != err.Error() {
+		return capitalise(doing) + ". " + words
+	}
+
+	return words
 }
 
 func writeJSON(w io.Writer, value any) {

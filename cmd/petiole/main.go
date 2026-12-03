@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -32,9 +33,28 @@ func buildVersion() string {
 	return "dev"
 }
 
+// stopSignals are the signals that stop a run as Ctrl-C does: it keeps
+// what it has, writes the table, and leaves the photos sent to the
+// platform. A terminal that is closed is one, unless petiole was started
+// to outlive it, as under nohup.
+func stopSignals() []os.Signal {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+
+	return signals
+}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer stop()
+	// The first signal stops the run in its own time; from then on the
+	// system's own handling is back, so a second ends petiole at once.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	release := buildVersion()
 	env := cli.Env{

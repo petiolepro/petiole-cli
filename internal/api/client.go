@@ -121,10 +121,49 @@ func (e *Error) Error() string {
 	return text
 }
 
-// Unauthorized reports whether err is the API refusing the key.
-func Unauthorized(err error) bool {
+// The API's codes that the command line acts on, as its spec names them.
+// Any other is said to the person as the API said it.
+const (
+	// CodeRateLimited: the organisation's requests of the minute are used
+	// up; the same request is taken a moment later.
+	CodeRateLimited = "rate_limited"
+	// CodeQuotaExceeded: the day's analyses, or the day's batch photos,
+	// are used up until midnight UTC.
+	CodeQuotaExceeded = "quota_exceeded"
+	// CodeConcurrencyLimit: the organisation has as many analyses running,
+	// or batches open, as it may.
+	CodeConcurrencyLimit = "concurrency_limit_exceeded"
+	// CodeBatchExpired: a batch not started within a day of its making.
+	CodeBatchExpired = "batch_expired"
+	// CodeIdempotencyKeyInUse: the first request with the key still runs.
+	CodeIdempotencyKeyInUse = "idempotency_key_in_use"
+	// CodeIdempotencyKeyMismatch: the key was used for another request.
+	CodeIdempotencyKeyMismatch = "idempotency_key_mismatch"
+	// CodeNotFound: the API has no such thing for this key.
+	CodeNotFound = "not_found"
+)
+
+// Denied reports whether err is the API refusing the key (401), or what
+// the key asks (403): the same request will be refused again, so a run
+// stops at it.
+func Denied(err error) bool {
 	var apiErr *Error
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden)
+}
+
+// Missing reports whether err is the API having no such thing for this
+// key (404): none, another organisation's, or one of a workflow the key
+// may not use.
+func Missing(err error) bool {
+	var apiErr *Error
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+}
+
+// Absent reports whether err is the API not having the operation at all
+// (404 or 405 on a list), as an API older than its batches.
+func Absent(err error) bool {
+	var apiErr *Error
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusMethodNotAllowed)
 }
 
 // Workflows lists every workflow the key may use, in the API's order.
@@ -212,7 +251,7 @@ func (c *Client) send(ctx context.Context, request call, out any) error {
 			wait = time.Duration(attempt) * time.Second
 		}
 		wait = min(wait, maxWait)
-		if c.Pace != nil && apiErr.Code == "rate_limited" {
+		if c.Pace != nil && apiErr.Code == CodeRateLimited {
 			// The organisation's requests are used up for now: every
 			// request of this client waits, not this one alone.
 			c.Pace.Hold(wait)
@@ -284,9 +323,9 @@ func (c *Client) wait(ctx context.Context, d time.Duration) error {
 func retryable(apiErr *Error) bool {
 	switch apiErr.Status {
 	case http.StatusTooManyRequests:
-		return apiErr.Code == "rate_limited" || apiErr.Code == ""
+		return apiErr.Code == CodeRateLimited || apiErr.Code == ""
 	case http.StatusConflict:
-		return apiErr.Code == "idempotency_key_in_use"
+		return apiErr.Code == CodeIdempotencyKeyInUse
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	}

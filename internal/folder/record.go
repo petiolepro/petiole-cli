@@ -30,6 +30,23 @@ const (
 	// starts.
 	StatusUploading = "uploading"
 	StatusUploaded  = "uploaded"
+	// StatusPending: a photo of a batch that has started, waiting its
+	// turn. StatusStarted and StatusRunning: its analysis is under way.
+	StatusPending = "pending"
+	StatusStarted = "started"
+	StatusRunning = "running"
+)
+
+// The statuses of a batch, the API's: uploading until it is started,
+// queued while it is being started, running, then ended; or cancelled;
+// or expired, when it was not started within a day of its making.
+const (
+	BatchUploading = "uploading"
+	BatchQueued    = "queued"
+	BatchRunning   = "running"
+	BatchEnded     = "ended"
+	BatchCancelled = "cancelled"
+	BatchExpired   = "expired"
 )
 
 // The codes of a photo a batch skipped.
@@ -88,7 +105,7 @@ type Entry struct {
 
 // BatchRecord is a batch as it was last read.
 type BatchRecord struct {
-	// Status is uploading, queued, running, ended, cancelled or expired.
+	// Status is one of the batch's statuses, such as BatchRunning.
 	Status string `json:"status"`
 	// Code and Reason say why it stopped before its last photo.
 	Code      string      `json:"code,omitempty"`
@@ -112,7 +129,7 @@ type BatchCounts struct {
 
 // Final says no photo of the batch will run, or run again.
 func (b *BatchRecord) Final() bool {
-	return b.Status == "ended" || b.Status == "cancelled" || b.Status == "expired"
+	return b.Status == BatchEnded || b.Status == BatchCancelled || b.Status == BatchExpired
 }
 
 // Leaf is one leaf of a measured photo, as the table has it; a value the

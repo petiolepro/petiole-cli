@@ -61,8 +61,11 @@ type fakeAPI struct {
 	pauseAfter int
 	// noBatches answers batches with 404, as an API without them.
 	noBatches bool
-	batches   map[string]*fakeBatch
-	batchKeys map[string]string
+	// batchesDown answers batches with 503, as an API that has them and
+	// cannot say so for a moment.
+	batchesDown bool
+	batches     map[string]*fakeBatch
+	batchKeys   map[string]string
 	// batchQuota is the batch photos the organisation may start today.
 	batchQuota   int
 	batchStarted int
@@ -152,6 +155,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/v1/batches") {
 		if f.noBatches {
 			f.problem(w, http.StatusNotFound, "not_found", "No batches here.")
+			return
+		}
+		if f.batchesDown {
+			f.problem(w, http.StatusServiceUnavailable, "service_unavailable", "Try again in a moment.")
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+f.key {
