@@ -253,3 +253,31 @@ func TestEachWorkflowHasARecordOfItsOwn(t *testing.T) {
 		t.Errorf("the record of image_quality_v1 is of %s at %s", quality.Of(), quality.Root())
 	}
 }
+
+// The record is written while another holds it open, as a petiole status
+// reading it does: on Windows, which refuses to replace a file open
+// elsewhere, the save waits for it to be let go.
+func TestTheRecordIsSavedWhileItIsReadElsewhere(t *testing.T) {
+	root := t.TempDir()
+	record, _ := LoadRecord(root, LeafArea)
+	if err := record.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(RecordPath(root, LeafArea))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		reader.Close()
+	}()
+
+	record.API = "https://api.example"
+	if err := record.Save(); err != nil {
+		t.Fatalf("the record could not be saved while it was read: %v", err)
+	}
+	again, _ := LoadRecord(root, LeafArea)
+	if again.API != "https://api.example" {
+		t.Fatalf("the record saved is %+v", again)
+	}
+}

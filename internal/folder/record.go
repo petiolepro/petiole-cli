@@ -390,5 +390,5 @@ func writeWhole(path string, data []byte) error {
 		return err
 	}
 
-	return os.Rename(temporary.Name(), path)
+	return rename(temporary.Name(), path)
 }
