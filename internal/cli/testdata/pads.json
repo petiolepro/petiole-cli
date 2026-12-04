@@ -1,0 +1,756 @@
+{
+ "version": 1,
+ "pads": [
+  {
+   "id": "ring-orig",
+   "version": 1,
+   "name": "Leaf pad, no colours",
+   "status": "current",
+   "dictionary": "DICT_ARUCO_ORIGINAL",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 10.0,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 3,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": -63.64
+    },
+    {
+     "id": 4,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 10.0,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [],
+   "provides": [
+    "scale"
+   ],
+   "print": {
+    "sheets": [
+     {
+      "paper": "A4",
+      "url": "https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area.pdf"
+     }
+    ],
+    "scaleBarMm": null
+   }
+  },
+  {
+   "id": "ring-orig-gd",
+   "version": 1,
+   "name": "Leaf pad, two greens",
+   "status": "current",
+   "dictionary": "DICT_ARUCO_ORIGINAL",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 10.0,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 3,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": -63.64
+    },
+    {
+     "id": 4,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 10.0,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [
+    {
+     "id": "C2",
+     "between": [
+      6,
+      7
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "green",
+     "nominalSrgb": [
+      154,
+      178,
+      51
+     ],
+     "role": "color",
+     "referenceDgci": 0.2613
+    },
+    {
+     "id": "C3",
+     "between": [
+      5,
+      6
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "dark green",
+     "nominalSrgb": [
+      83,
+      103,
+      68
+     ],
+     "role": "color",
+     "referenceDgci": 0.6187
+    }
+   ],
+   "provides": [
+    "scale",
+    "color"
+   ],
+   "print": {
+    "sheets": [
+     {
+      "paper": "A4",
+      "url": "https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf"
+     },
+     {
+      "paper": "US Letter",
+      "url": "https://petiole.pro/assets/pdf/petiole-pro-calibration-pad-leaf-area-greenness-us-letter.pdf"
+     }
+    ],
+    "scaleBarMm": null
+   }
+  },
+  {
+   "id": "ring-orig-ygdc",
+   "version": 1,
+   "name": "Leaf pad, four colours",
+   "status": "legacy",
+   "dictionary": "DICT_ARUCO_ORIGINAL",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 10.0,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 3,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": -63.64
+    },
+    {
+     "id": 4,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 10.0,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 10.0,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 10.0,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 10.0,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [
+    {
+     "id": "C1",
+     "between": [
+      7,
+      8
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "yellow",
+     "nominalSrgb": [
+      245,
+      233,
+      98
+     ],
+     "role": "color",
+     "referenceDgci": null
+    },
+    {
+     "id": "C2",
+     "between": [
+      6,
+      7
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "green",
+     "nominalSrgb": [
+      155,
+      176,
+      53
+     ],
+     "role": "color",
+     "referenceDgci": 0.2613
+    },
+    {
+     "id": "C3",
+     "between": [
+      5,
+      6
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "dark green",
+     "nominalSrgb": [
+      84,
+      102,
+      68
+     ],
+     "role": "color",
+     "referenceDgci": 0.6187
+    },
+    {
+     "id": "C4",
+     "between": [
+      4,
+      5
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "cyan",
+     "nominalSrgb": [
+      16,
+      185,
+      204
+     ],
+     "role": "color",
+     "referenceDgci": null
+    }
+   ],
+   "provides": [
+    "scale",
+    "color"
+   ],
+   "print": null
+  },
+  {
+   "id": "small-orig",
+   "version": 1,
+   "name": "Small pad",
+   "status": "current",
+   "dictionary": "DICT_ARUCO_ORIGINAL",
+   "markers": [
+    {
+     "id": 10,
+     "sideMm": 15.0,
+     "xMm": 0.0,
+     "yMm": 35.36
+    },
+    {
+     "id": 11,
+     "sideMm": 15.0,
+     "xMm": 25.0,
+     "yMm": 25.0
+    },
+    {
+     "id": 12,
+     "sideMm": 15.0,
+     "xMm": 35.36,
+     "yMm": 0.0
+    },
+    {
+     "id": 13,
+     "sideMm": 15.0,
+     "xMm": 25.0,
+     "yMm": -25.0
+    },
+    {
+     "id": 14,
+     "sideMm": 15.0,
+     "xMm": 0.0,
+     "yMm": -35.36
+    },
+    {
+     "id": 15,
+     "sideMm": 15.0,
+     "xMm": -25.0,
+     "yMm": -25.0
+    },
+    {
+     "id": 16,
+     "sideMm": 15.0,
+     "xMm": -35.36,
+     "yMm": 0.0
+    },
+    {
+     "id": 17,
+     "sideMm": 15.0,
+     "xMm": -25.0,
+     "yMm": 25.0
+    }
+   ],
+   "circles": [],
+   "provides": [
+    "scale"
+   ],
+   "print": {
+    "sheets": [
+     {
+      "paper": "A4",
+      "url": "https://petiole.pro/assets/pdf/petiole-pro-no-greenness-small-calibration-pad.pdf"
+     },
+     {
+      "paper": "US Letter",
+      "url": "https://petiole.pro/assets/pdf/petiole-pro-small-calibration-pads-us-letter.pdf"
+     }
+    ],
+    "scaleBarMm": null
+   }
+  },
+  {
+   "id": "micro-orig",
+   "version": 1,
+   "name": "Micro pad",
+   "status": "legacy",
+   "dictionary": "DICT_ARUCO_ORIGINAL",
+   "markers": [
+    {
+     "id": 20,
+     "sideMm": null,
+     "xMm": 0.0,
+     "yMm": 0.0
+    },
+    {
+     "id": 21,
+     "sideMm": null,
+     "xMm": 7.5,
+     "yMm": 7.5
+    },
+    {
+     "id": 22,
+     "sideMm": null,
+     "xMm": 7.5,
+     "yMm": -7.5
+    },
+    {
+     "id": 23,
+     "sideMm": null,
+     "xMm": -7.5,
+     "yMm": -7.5
+    },
+    {
+     "id": 24,
+     "sideMm": null,
+     "xMm": -7.5,
+     "yMm": 7.5
+    }
+   ],
+   "circles": [],
+   "provides": [
+    "scale"
+   ],
+   "print": null
+  },
+  {
+   "id": "ring-4x4",
+   "version": 1,
+   "name": "Pro pad, no colours",
+   "status": "legacy",
+   "dictionary": "DICT_4X4_250",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 11.8,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 3,
+     "sideMm": 11.8,
+     "xMm": 0.0,
+     "yMm": -63.64
+    },
+    {
+     "id": 4,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 11.8,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 11.8,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [],
+   "provides": [
+    "scale"
+   ],
+   "print": null
+  },
+  {
+   "id": "ring-4x4-olbm",
+   "version": 1,
+   "name": "Pro pad, four dyes",
+   "status": "legacy",
+   "dictionary": "DICT_4X4_250",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 11.8,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 3,
+     "sideMm": 11.8,
+     "xMm": 0.0,
+     "yMm": -63.64
+    },
+    {
+     "id": 4,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 11.8,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 11.8,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [
+    {
+     "id": "C1",
+     "between": [
+      7,
+      8
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "orange",
+     "nominalSrgb": [
+      204,
+      113,
+      63
+     ],
+     "role": "color",
+     "referenceDgci": null
+    },
+    {
+     "id": "C2",
+     "between": [
+      6,
+      7
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "lime",
+     "nominalSrgb": [
+      154,
+      189,
+      68
+     ],
+     "role": "color",
+     "referenceDgci": null
+    },
+    {
+     "id": "C3",
+     "between": [
+      5,
+      6
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "blue",
+     "nominalSrgb": [
+      68,
+      154,
+      189
+     ],
+     "role": "color",
+     "referenceDgci": null
+    },
+    {
+     "id": "C4",
+     "between": [
+      4,
+      5
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 7.5,
+     "label": "magenta",
+     "nominalSrgb": [
+      189,
+      75,
+      175
+     ],
+     "role": "color",
+     "referenceDgci": null
+    }
+   ],
+   "provides": [
+    "scale",
+    "color"
+   ],
+   "print": null
+  },
+  {
+   "id": "ring-4x4-kpnw",
+   "version": 1,
+   "name": "Pro pad, neutrals",
+   "status": "current",
+   "dictionary": "DICT_4X4_250",
+   "markers": [
+    {
+     "id": 1,
+     "sideMm": 11.8,
+     "xMm": 63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 2,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 4,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": -45.0
+    },
+    {
+     "id": 5,
+     "sideMm": 11.8,
+     "xMm": -63.64,
+     "yMm": 0.0
+    },
+    {
+     "id": 6,
+     "sideMm": 11.8,
+     "xMm": -45.0,
+     "yMm": 45.0
+    },
+    {
+     "id": 7,
+     "sideMm": 11.8,
+     "xMm": 0.0,
+     "yMm": 63.64
+    },
+    {
+     "id": 8,
+     "sideMm": 11.8,
+     "xMm": 45.0,
+     "yMm": 45.0
+    }
+   ],
+   "circles": [
+    {
+     "id": "C1",
+     "between": [
+      7,
+      8
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 6.6,
+     "label": "black",
+     "nominalSrgb": [
+      45,
+      45,
+      45
+     ],
+     "role": "neutral",
+     "referenceDgci": null
+    },
+    {
+     "id": "C2",
+     "between": [
+      6,
+      7
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 6.6,
+     "label": "pale green",
+     "nominalSrgb": [
+      201,
+      215,
+      196
+     ],
+     "role": "color",
+     "referenceDgci": null
+    },
+    {
+     "id": "C3",
+     "between": [
+      5,
+      6
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 6.6,
+     "label": "grey",
+     "nominalSrgb": [
+      186,
+      186,
+      185
+     ],
+     "role": "neutral",
+     "referenceDgci": null
+    },
+    {
+     "id": "C4",
+     "between": [
+      4,
+      5
+     ],
+     "ringMm": 63.64,
+     "radiusMm": 6.6,
+     "label": "white",
+     "nominalSrgb": [
+      235,
+      235,
+      227
+     ],
+     "role": "neutral",
+     "referenceDgci": null
+    }
+   ],
+   "provides": [
+    "scale",
+    "color"
+   ],
+   "print": null,
+   "storeUrl": "https://petiole.pro/store/"
+  }
+ ]
+}

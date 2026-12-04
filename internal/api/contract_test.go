@@ -44,9 +44,11 @@ type spec struct {
 		Schemas map[string]struct {
 			Required   []string `yaml:"required"`
 			Properties map[string]struct {
-				Ref   string `yaml:"$ref"`
+				Ref   string   `yaml:"$ref"`
+				Enum  []string `yaml:"enum"`
 				Items struct {
-					Ref string `yaml:"$ref"`
+					Ref  string   `yaml:"$ref"`
+					Enum []string `yaml:"enum"`
 				} `yaml:"items"`
 				AdditionalProperties struct {
 					Ref string `yaml:"$ref"`
@@ -430,5 +432,41 @@ func TestTheRegistryIsTheSpecs(t *testing.T) {
 		if !slices.Contains(s.Components.Schemas["PropertyDefinition"].Required, field) {
 			t.Errorf("PropertyDefinition.%s is not required", field)
 		}
+	}
+}
+
+// The pads are GET /v1/pads's: the registry, each pad's fields, its
+// markers, circles, print and sheets, and the words of its status, its
+// dictionary and what it gives a measurement.
+func TestThePadsAreTheSpecs(t *testing.T) {
+	s := readSpec(t)
+
+	operation(t, s, "get", "/v1/pads", nil, "200", "PadRegistry")
+	fields(t, s, "PadRegistry", PadRegistry{})
+	known(t, s, "Pad", Pad{})
+	for _, field := range jsonFields(Pad{}) {
+		if field != "storeUrl" && !slices.Contains(s.Components.Schemas["Pad"].Required, field) {
+			t.Errorf("Pad.%s is not required", field)
+		}
+	}
+	for schema, value := range map[string]any{"PadMarker": PadMarker{}, "PadCircle": PadCircle{}, "PadPrint": PadPrint{}, "PadSheet": PadSheet{}} {
+		fields(t, s, schema, value)
+	}
+	pad := s.Components.Schemas["Pad"].Properties
+	for field, schema := range map[string]string{"markers": "PadMarker", "circles": "PadCircle"} {
+		if got := pad[field].Items.Ref; got != "#/components/schemas/"+schema {
+			t.Errorf("Pad.%s holds %s, and the client reads a %s", field, got, schema)
+		}
+	}
+	for field, words := range map[string][]string{"status": {PadCurrent, PadLegacy}, "dictionary": {PadOriginal, Pad4x4}} {
+		if got := pad[field].Enum; !slices.Equal(got, words) {
+			t.Errorf("Pad.%s takes %q, and the client knows %q", field, got, words)
+		}
+	}
+	if got := pad["provides"].Items.Enum; !slices.Equal(got, []string{PadScale, PadColour}) {
+		t.Errorf("Pad.provides takes %q", got)
+	}
+	if got := s.Components.Schemas["PadCircle"].Properties["role"].Enum; !slices.Equal(got, []string{PadColourRole, PadNeutralRole}) {
+		t.Errorf("PadCircle.role takes %q", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -51,13 +52,20 @@ func shellNames() []string {
 }
 
 // runCompletion is petiole completion: the script of the shell named, or
-// with ids the names of the workflows last seen, which the scripts ask
-// for on Tab.
-func runCompletion(env Env, ids bool, args []string) int {
+// with workflows the names of the workflows last seen, with pads the ids
+// of the pads, which the scripts ask for on Tab.
+func runCompletion(env Env, workflows, pads bool, args []string) int {
 	const name = "petiole completion"
-	if ids {
-		for _, id := range lastSeen(env) {
-			fmt.Fprintln(env.Stdout, id)
+	if workflows || pads {
+		var words []string
+		if workflows {
+			words = append(words, lastSeen(env)...)
+		}
+		if pads {
+			words = append(words, lastPads(env)...)
+		}
+		for _, word := range words {
+			fmt.Fprintln(env.Stdout, word)
 		}
 		return ExitOK
 	}
@@ -188,15 +196,20 @@ func (command completedCommand) valueFlags() []string {
 }
 
 // seenName is the file, in Env.Cache, of the workflows the API last said
-// the key may use.
+// the key may use, and the pads its registry last listed.
 const seenName = "workflows.json"
 
-// seen is that file: the API's origin, and the ids of the workflows it
-// listed. One origin is kept, the last asked.
+// seen is that file: the API's origin, the ids of the workflows it
+// listed, and the ids of its pads. One origin is kept, the last asked.
 type seen struct {
 	API       string   `json:"api"`
 	Workflows []string `json:"workflows"`
+	Pads      []string `json:"pads,omitempty"`
 }
+
+// padID is what a pad's id may be to be completed: the API's ids are such
+// as ring-4x4-olbm.
+var padID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // keyWorkflows asks the API for the workflows the key may use, and keeps
 // their ids for a shell to complete --workflow with.
@@ -210,20 +223,45 @@ func keyWorkflows(ctx context.Context, env Env, client *api.Client, base string)
 }
 
 // remember keeps the ids of the workflows the API at base listed, in
-// place of what was kept. A file that cannot be written is no error of
-// the command: the completion only lacks them.
+// place of those kept.
 func remember(env Env, base string, workflows []api.Workflow) {
+	ids := []string{}
+	for _, workflow := range workflows {
+		if folder.ValidWorkflow(workflow.ID) {
+			ids = append(ids, workflow.ID)
+		}
+	}
+	slices.Sort(ids)
+	keep(env, base, func(s *seen) { s.Workflows = ids })
+}
+
+// rememberPads keeps the ids of the pads the API at base listed, in place
+// of those kept.
+func rememberPads(env Env, base string, pads []api.Pad) {
+	ids := []string{}
+	for _, pad := range pads {
+		if padID.MatchString(pad.ID) {
+			ids = append(ids, pad.ID)
+		}
+	}
+	keep(env, base, func(s *seen) { s.Pads = ids })
+}
+
+// keep changes what is kept of the API at base, and writes it when that
+// changed it; what was kept of another API is dropped. A file that cannot
+// be written is no error of the command: the completion only lacks it.
+func keep(env Env, base string, change func(*seen)) {
 	if env.Cache == "" {
 		return
 	}
-	now := seen{API: base, Workflows: []string{}}
-	for _, workflow := range workflows {
-		if folder.ValidWorkflow(workflow.ID) {
-			now.Workflows = append(now.Workflows, workflow.ID)
-		}
+	kept, ok := readSeen(env.Cache)
+	if !ok || kept.API != base {
+		kept = seen{API: base, Workflows: []string{}}
 	}
-	slices.Sort(now.Workflows)
-	if kept, ok := readSeen(env.Cache); ok && kept.API == now.API && slices.Equal(kept.Workflows, now.Workflows) {
+	now := kept
+	now.Workflows, now.Pads = slices.Clone(kept.Workflows), slices.Clone(kept.Pads)
+	change(&now)
+	if ok && kept.API == now.API && slices.Equal(kept.Workflows, now.Workflows) && slices.Equal(kept.Pads, now.Pads) {
 		return
 	}
 	data, err := json.MarshalIndent(now, "", "  ")
@@ -251,6 +289,27 @@ func readSeen(dir string) (seen, bool) {
 	}
 
 	return kept, true
+}
+
+// lastPads are the ids of the pads the registry of the API petiole calls
+// last listed; none when it was another API, or none was kept.
+func lastPads(env Env) []string {
+	base, _, err := origin(env)
+	if err != nil || env.Cache == "" {
+		return nil
+	}
+	kept, ok := readSeen(env.Cache)
+	if !ok || kept.API != base {
+		return nil
+	}
+	var ids []string
+	for _, id := range kept.Pads {
+		if padID.MatchString(id) {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
 }
 
 // lastSeen are the names of the workflows the API petiole calls last

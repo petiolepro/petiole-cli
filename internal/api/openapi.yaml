@@ -1155,6 +1155,56 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /v1/pads:
+    get:
+      tags:
+      - Pads
+      summary: Get the pad registry
+      description: |-
+        Every calibration pad a photo may show, legacy ones included: its
+        markers and where they sit, its white, its colour circles, what it gives
+        a measurement (`scale`, `color`), and where to print or buy it. A pad's
+        id says what is on it, `ring-4x4-olbm`; the shorter `ring-4x4` is its
+        family, what a photo's pad is called when its circles cannot be read.
+      operationId: getPads
+      security:
+      - apiKey: []
+      - user: []
+      parameters:
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      responses:
+        '200':
+          description: The registry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PadRegistry'
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /v1/models:
     get:
       tags:
@@ -2066,6 +2116,223 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /internal/warnings:
+    get:
+      tags:
+      - Platform app
+      summary: List the organisation's warnings
+      description: |-
+        What in the organisation will stop working, or has stopped, now:
+        critical first, then the one that ends soonest, then the oldest; each
+        with whether the signed-in user hid it from the bar. Worked out when
+        asked, so a warning goes as soon as its cause does. Any member reads
+        them, the same ones as an owner.
+      operationId: listWarnings
+      security:
+      - user: []
+      parameters:
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      responses:
+        '200':
+          description: Its warnings that stand, in order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarningList'
+              example:
+                object: list
+                data:
+                - id: key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+                  object: warning
+                  kind: key_expiring
+                  severity: warning
+                  stage: week
+                  title: Key Field app backend expires in 6 days, on 8 Dec 2026.
+                  detail: Create a new key and move your servers to it before then.
+                  action:
+                    label: Go to Keys & access
+                    path: /keys
+                  since: '2026-12-01T09:30:00Z'
+                  until: '2026-12-08T09:30:00Z'
+                  hidden: false
+                hasMore: false
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/warnings/{id}/hidden:
+    put:
+      tags:
+      - Platform app
+      summary: Hide a warning from the bar
+      description: |-
+        Hides the warning from the signed-in user's bar at its stage, and from
+        no one else's: it shows again once its stage moves on, a key's from 7
+        days to 1. It is still listed. Hiding a hidden warning answers it as it
+        is.
+      operationId: hideWarning
+      security:
+      - user: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 200
+          pattern: ^[a-z][a-z_]*:[0-9A-Za-z_-]+$
+          examples:
+          - key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+        description: The warning's id.
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      responses:
+        '200':
+          description: The warning, hidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarningInfo'
+              example:
+                id: key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+                object: warning
+                kind: key_expiring
+                severity: warning
+                stage: week
+                title: Key Field app backend expires in 6 days, on 8 Dec 2026.
+                detail: Create a new key and move your servers to it before then.
+                action:
+                  label: Go to Keys & access
+                  path: /keys
+                since: '2026-12-01T09:30:00Z'
+                until: '2026-12-08T09:30:00Z'
+                hidden: true
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      tags:
+      - Platform app
+      summary: Show a hidden warning in the bar again
+      description: |-
+        Shows the warning in the signed-in user's bar again. Showing one that
+        is not hidden answers it as it is.
+      operationId: showWarning
+      security:
+      - user: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 200
+          pattern: ^[a-z][a-z_]*:[0-9A-Za-z_-]+$
+          examples:
+          - key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+        description: The warning's id.
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      responses:
+        '200':
+          description: The warning, shown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WarningInfo'
+              example:
+                id: key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+                object: warning
+                kind: key_expiring
+                severity: warning
+                stage: week
+                title: Key Field app backend expires in 6 days, on 8 Dec 2026.
+                detail: Create a new key and move your servers to it before then.
+                action:
+                  label: Go to Keys & access
+                  path: /keys
+                since: '2026-12-01T09:30:00Z'
+                until: '2026-12-08T09:30:00Z'
+                hidden: false
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 webhooks:
   analysisEvent:
     post:
@@ -4022,8 +4289,8 @@ components:
       - checkedAt
       title: ModelStatus
       description: |-
-        Whether a model can answer now. Asking wakes a model that
-        is not running.
+        Whether a model can answer now. Asking wakes a model that is not
+        running.
     NewWebhookSecret:
       properties:
         object:
@@ -4071,7 +4338,9 @@ components:
           type: string
         version:
           type: integer
-          description: The object type's version; 1 when absent.
+          description: 'The object type''s latest version; 1 when absent. Versions are additive: an object
+            of an earlier version, its `objectTypeVersion`, holds the properties whose `since` is not
+            later.'
           default: 1
         includeProperties:
           items:
@@ -4265,6 +4534,456 @@ components:
       - role
       - joinedAt
       title: OrganisationMember
+    Pad:
+      properties:
+        id:
+          type: string
+          pattern: ^(ring|small|micro)-(orig|4x4)(-[knwroylgdpcbm]{1,9})?$
+          description: '`<form>-<markers>[-<colours>]`: the form (`ring`, `small`, `micro`), the markers''
+            dictionary (`orig`, `4x4`) and one letter a colour circle, C1 first. A shorter id is the family
+            of every pad that starts with it: what a photo''s pad is called when its circles cannot be
+            read.'
+          examples:
+          - ring-orig-gd
+        version:
+          type: integer
+          minimum: 1.0
+          description: 'The design''s version: a revision of its geometry or its dyes.'
+          examples:
+          - 1
+        name:
+          type: string
+          minLength: 1
+          description: Its name for people.
+          examples:
+          - Leaf pad, two greens
+        status:
+          type: string
+          enum:
+          - current
+          - legacy
+          description: '`current`: handed out today; `legacy`: no longer handed out, and read as any other.'
+        dictionary:
+          type: string
+          enum:
+          - DICT_ARUCO_ORIGINAL
+          - DICT_4X4_250
+          description: The ArUco dictionary its markers are printed in.
+        ring:
+          $ref: '#/components/schemas/PadRing'
+        markers:
+          items:
+            $ref: '#/components/schemas/PadMarker'
+          type: array
+          minItems: 4
+        minMarkers:
+          type: integer
+          minimum: 4.0
+          description: 'How many of its markers a fit needs: 4 for scale, 6 where the circles are placed
+            from them.'
+          examples:
+          - 6
+        disc:
+          anyOf:
+          - $ref: '#/components/schemas/PadDisc'
+          - type: 'null'
+          description: Its white; null on a pad whose white is not sampled.
+        circles:
+          items:
+            $ref: '#/components/schemas/PadCircle'
+          type: array
+          maxItems: 9
+          description: Its colour circles, C1 first; none on a pad without colours.
+        provides:
+          items:
+            type: string
+            enum:
+            - scale
+            - color
+          type: array
+          minItems: 1
+          description: 'What it gives a measurement: `scale` always, `color` when its circles can be read.'
+          examples:
+          - - scale
+            - color
+        print:
+          anyOf:
+          - $ref: '#/components/schemas/PadPrint'
+          - type: 'null'
+          description: Where to print it; null for a pad not printed at home.
+        storeUrl:
+          type: string
+          format: uri
+          description: Where to buy it, for a pad sold rather than printed.
+          examples:
+          - https://petiole.pro/store/
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - version
+      - name
+      - status
+      - dictionary
+      - ring
+      - markers
+      - minMarkers
+      - disc
+      - circles
+      - provides
+      - print
+      title: Pad
+      description: |-
+        A calibration pad: its markers, its white, its colour circles, what
+        it gives a measurement, and where to get it. Lengths are millimetres on
+        the pad, the origin at its ring's centre.
+    PadCircle:
+      properties:
+        id:
+          type: string
+          pattern: ^C[1-9]$
+          examples:
+          - C2
+        between:
+          items:
+            type: integer
+            maximum: 1023.0
+            minimum: 0.0
+          type: array
+          maxItems: 2
+          minItems: 2
+          description: The two markers it sits between, at the mean of their angles.
+          examples:
+          - - 6
+            - 7
+        ringMm:
+          type: number
+          exclusiveMinimum: 0.0
+          description: The radius its centre lies on.
+          examples:
+          - 63.64
+        radiusMm:
+          type: number
+          exclusiveMinimum: 0.0
+          examples:
+          - 7.5
+        label:
+          type: string
+          minLength: 1
+          description: Its colour in words.
+          examples:
+          - green
+        nominalSrgb:
+          items:
+            type: integer
+            maximum: 255.0
+            minimum: 0.0
+          type: array
+          maxItems: 3
+          minItems: 3
+          description: 'Its colour as designed, 8-bit sRGB: for telling the circles apart, never a fit
+            target.'
+          examples:
+          - - 154
+            - 178
+            - 51
+        role:
+          type: string
+          enum:
+          - color
+          - neutral
+          description: '`color`: a colour; `neutral`: black, grey or white.'
+        referenceDgci:
+          anyOf:
+          - type: number
+            maximum: 1.0
+            minimum: 0.0
+          - type: 'null'
+          description: The DGCI it stands for, on a pad whose two greens give DGCI's line; null otherwise.
+          examples:
+          - 0.2613
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - between
+      - ringMm
+      - radiusMm
+      - label
+      - nominalSrgb
+      - role
+      - referenceDgci
+      title: PadCircle
+      description: One of a pad's colour circles.
+    PadDisc:
+      properties:
+        radiusMm:
+          anyOf:
+          - type: number
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          description: 'The white disc''s radius: where its edge is on a plate, and the disc drawn and
+            counted on a sheet; null when not measured.'
+          examples:
+          - 73.7
+        edge:
+          type: boolean
+          description: '`true`: a plate whose white ends at `radiusMm`, an edge a photo shows; `false`:
+            a bare sheet, whose white is the paper.'
+        annulusMm:
+          items:
+            type: number
+            minimum: 0.0
+          type: array
+          maxItems: 2
+          minItems: 2
+          description: The inner and outer radius of the ring sampled as white.
+          examples:
+          - - 35.0
+            - 52.0
+        excludeStrip:
+          $ref: '#/components/schemas/PadExcludeStrip'
+      additionalProperties: false
+      type: object
+      required:
+      - radiusMm
+      - edge
+      - annulusMm
+      title: PadDisc
+      description: The white a pad's colours are relative to.
+    PadExcludeStrip:
+      properties:
+        axisDeg:
+          type: number
+          exclusiveMaximum: 360.0
+          minimum: 0.0
+          description: Its axis, both ways from the centre.
+          examples:
+          - 300.0
+        halfwidthMm:
+          type: number
+          exclusiveMinimum: 0.0
+          description: How far it reaches to each side of its axis.
+          examples:
+          - 35.0
+      additionalProperties: false
+      type: object
+      required:
+      - axisDeg
+      - halfwidthMm
+      title: PadExcludeStrip
+      description: A strip through the centre left out of the white.
+    PadMarker:
+      properties:
+        id:
+          type: integer
+          maximum: 1023.0
+          minimum: 0.0
+          examples:
+          - 1
+        xMm:
+          type: number
+          examples:
+          - 63.64
+        yMm:
+          type: number
+          examples:
+          - 0.0
+        sideMm:
+          anyOf:
+          - type: number
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          description: The black square's side as it measures through the homography; null when not measured.
+          examples:
+          - 10.0
+        center:
+          type: boolean
+          description: The marker sits at the ring's centre, not on the ring.
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - xMm
+      - yMm
+      - sideMm
+      title: PadMarker
+      description: |-
+        One of a pad's ArUco markers: its id in the pad's dictionary and its
+        centre, in millimetres on the pad.
+    PadPrint:
+      properties:
+        sheets:
+          items:
+            $ref: '#/components/schemas/PadSheet'
+          type: array
+          minItems: 1
+        scaleBarMm:
+          anyOf:
+          - type: number
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          description: The length of the bar printed to check with a ruler; null on a PDF without one.
+          examples:
+          - 100.0
+      additionalProperties: false
+      type: object
+      required:
+      - sheets
+      - scaleBarMm
+      title: PadPrint
+      description: Where to print a pad.
+    PadRegistry:
+      properties:
+        version:
+          type: integer
+          minimum: 1.0
+          description: The registry's version.
+          examples:
+          - 1
+        pads:
+          items:
+            $ref: '#/components/schemas/Pad'
+          type: array
+          minItems: 1
+          description: Every pad, legacy ones included.
+          examples:
+          - - circles:
+              - between:
+                - 6
+                - 7
+                id: C2
+                label: green
+                nominalSrgb:
+                - 154
+                - 178
+                - 51
+                radiusMm: 7.5
+                referenceDgci: 0.2613
+                ringMm: 63.64
+                role: color
+              - between:
+                - 5
+                - 6
+                id: C3
+                label: dark green
+                nominalSrgb:
+                - 83
+                - 103
+                - 68
+                radiusMm: 7.5
+                referenceDgci: 0.6187
+                ringMm: 63.64
+                role: color
+              dictionary: DICT_ARUCO_ORIGINAL
+              disc:
+                annulusMm:
+                - 35.0
+                - 52.0
+                edge: false
+                excludeStrip:
+                  axisDeg: 300.0
+                  halfwidthMm: 35.0
+                radiusMm: 73.7
+              id: ring-orig-gd
+              markers:
+              - id: 1
+                sideMm: 10.0
+                xMm: 63.64
+                yMm: 0.0
+              - id: 2
+                sideMm: 10.0
+                xMm: 45.0
+                yMm: -45.0
+              - id: 3
+                sideMm: 10.0
+                xMm: 0.0
+                yMm: -63.64
+              - id: 4
+                sideMm: 10.0
+                xMm: -45.0
+                yMm: -45.0
+              - id: 5
+                sideMm: 10.0
+                xMm: -63.64
+                yMm: 0.0
+              - id: 6
+                sideMm: 10.0
+                xMm: -45.0
+                yMm: 45.0
+              - id: 7
+                sideMm: 10.0
+                xMm: 0.0
+                yMm: 63.64
+              - id: 8
+                sideMm: 10.0
+                xMm: 45.0
+                yMm: 45.0
+              minMarkers: 6
+              name: Leaf pad, two greens
+              print:
+                sheets:
+                - paper: A4
+                  url: https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf
+                - paper: US Letter
+                  url: https://petiole.pro/assets/pdf/petiole-pro-calibration-pad-leaf-area-greenness-us-letter.pdf
+              provides:
+              - scale
+              - color
+              ring:
+                radiusMm: 63.64
+                toleranceMm: 0.05
+              status: current
+              version: 1
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      - pads
+      title: PadRegistry
+      description: |-
+        The pad registry: every calibration pad a photo may show. Pin it as
+        you would the API's description; its `version` changes with it.
+    PadRing:
+      properties:
+        radiusMm:
+          type: number
+          exclusiveMinimum: 0.0
+          examples:
+          - 63.64
+        toleranceMm:
+          type: number
+          exclusiveMinimum: 0.0
+          description: How far a marker's centre may lie from the ring.
+          examples:
+          - 0.05
+      additionalProperties: false
+      type: object
+      required:
+      - radiusMm
+      - toleranceMm
+      title: PadRing
+      description: The circle a pad's markers' centres lie on.
+    PadSheet:
+      properties:
+        paper:
+          type: string
+          enum:
+          - A4
+          - US Letter
+        url:
+          type: string
+          pattern: ^https://
+          format: uri
+          examples:
+          - https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf
+      additionalProperties: false
+      type: object
+      required:
+      - paper
+      - url
+      title: PadSheet
+      description: A PDF of the pad to print, at 100 %.
     Point:
       properties:
         x:
@@ -4437,8 +5156,8 @@ components:
         type:
           type: string
           description: 'The value''s type: `number`, `integer`, `percentage`, `boolean`, `string`, the
-            lists `integer_list` and `string_list`, the geometry types `geometry_bbox`, `geometry_polygon`
-            and `geometry_multipolygon`, or the media types `media_image` and `media_mask`.'
+            lists `integer_list`, `number_list` and `string_list`, the geometry types `geometry_bbox`,
+            `geometry_polygon` and `geometry_multipolygon`, or the media types `media_image` and `media_mask`.'
           examples:
           - number
         unit:
@@ -4454,7 +5173,14 @@ components:
           description: The largest value.
         required:
           type: boolean
-          description: Whether every object has the property.
+          description: 'Whether every object has the property: every object of `since` or later.'
+        since:
+          type: integer
+          description: The object type's version that added the property; 1 when absent. An object of
+            an earlier version does not have it.
+          examples:
+          - 2
+          ge: 2
         nullable:
           type: boolean
           description: Whether the value may be null.
@@ -4467,7 +5193,7 @@ components:
           description: The values a string may take.
         valueShape:
           type: string
-          description: The shape of a geometry value.
+          description: The shape of a geometry value or a list of numbers.
         allowedMimeTypes:
           items:
             type: string
@@ -4760,6 +5486,131 @@ components:
       - count
       title: UsagePredictions
       description: The predictions of one model made on one day.
+    WarningAction:
+      properties:
+        label:
+          type: string
+          description: The link's words.
+          examples:
+          - Go to Keys & access
+        path:
+          type: string
+          description: The page, a path of the platform app.
+          examples:
+          - /keys
+      type: object
+      required:
+      - label
+      - path
+      title: WarningAction
+      description: 'What to do about a warning: a page of the platform app.'
+    WarningInfo:
+      properties:
+        id:
+          type: string
+          maxLength: 200
+          description: 'The same while its cause is: its kind and its subject, `key_expiring:key_…`, `key_expired:key_…`,
+            or `daily_limit:` and the day, UTC.'
+          examples:
+          - key_expiring:key_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+        object:
+          type: string
+          const: warning
+          default: warning
+        kind:
+          type: string
+          description: 'What it is about: `key_expiring`, a key expires within 7 days; `key_expired`,
+            a key in use expired within the last 7 days; `daily_limit`, 80 % of today''s analyses are
+            used, or all of them. More may come.'
+          examples:
+          - key_expiring
+        severity:
+          type: string
+          enum:
+          - warning
+          - critical
+          description: '`critical` when something stops within a day, or has stopped; `warning` before.'
+          examples:
+          - warning
+        stage:
+          type: string
+          description: 'The threshold it has crossed: `week` and `day` for a key expiring, `expired`,
+            `near` and `reached` for the daily limit. Hidden at one stage, it shows again at the next.'
+          examples:
+          - week
+        title:
+          type: string
+          description: What stands, in one line.
+          examples:
+          - Key Field app backend expires in 6 days, on 8 Dec 2026.
+        detail:
+          type: string
+          description: What to do about it.
+          examples:
+          - Create a new key and move your servers to it before then.
+        action:
+          $ref: '#/components/schemas/WarningAction'
+        since:
+          type: string
+          format: date-time
+          description: 'When it began to stand: a key''s when it crossed its stage, the daily limit''s
+            the day''s start, UTC.'
+          examples:
+          - '2026-12-01T09:30:00Z'
+        until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          description: When it ends by itself; null for one that does not.
+          examples:
+          - '2026-12-08T09:30:00Z'
+        hidden:
+          type: boolean
+          description: Whether the signed-in user hid it from the bar at its stage. A hidden warning is
+            still listed.
+          examples:
+          - false
+      type: object
+      required:
+      - id
+      - object
+      - kind
+      - severity
+      - stage
+      - title
+      - detail
+      - action
+      - since
+      - until
+      - hidden
+      title: WarningInfo
+      description: |-
+        Something in the organisation that will stop working, or has stopped,
+        that a person can act on. It stands while its cause does, and goes with
+        it.
+    WarningList:
+      properties:
+        object:
+          type: string
+          const: list
+          default: list
+        data:
+          items:
+            $ref: '#/components/schemas/WarningInfo'
+          type: array
+        hasMore:
+          type: boolean
+          description: 'Always false: every warning that stands is listed.'
+      type: object
+      required:
+      - object
+      - data
+      - hasMore
+      title: WarningList
+      description: |-
+        The organisation's warnings that stand: critical first, then the one
+        that ends soonest, then the oldest.
     WebhookInfo:
       properties:
         object:
@@ -5150,6 +6001,8 @@ tags:
   description: 'What an image can be run through: the measurements of the catalog.'
 - name: Object types
   description: What a result's objects hold.
+- name: Pads
+  description: The calibration pads a photo may show, and what each gives a measurement.
 - name: Models
   description: 'The models the workflows run: what each finds, and the weights it runs now. A model finds;
     a workflow measures.'

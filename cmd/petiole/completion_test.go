@@ -62,6 +62,12 @@ func installed(t *testing.T) (dir string) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/pads" {
+			w.Write([]byte(`{"version":1,"pads":[` +
+				`{"id":"ring-orig","version":1,"name":"Leaf pad","status":"current","dictionary":"DICT_ARUCO_ORIGINAL","markers":[],"circles":[],"provides":["scale"],"print":null},` +
+				`{"id":"ring-4x4-kpnw","version":1,"name":"Pro pad","status":"current","dictionary":"DICT_4X4_250","markers":[],"circles":[],"provides":["scale"],"print":null}]}`))
+			return
+		}
 		w.Write([]byte(`{"object":"list","data":[` +
 			`{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d"},` +
 			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d"}],"hasMore":false}`))
@@ -74,6 +80,9 @@ func installed(t *testing.T) (dir string) {
 	}
 	if out := petiole(t, "", "completion", "--workflows"); out.stdout != "calibration\nleaf_area\n" {
 		t.Fatalf("petiole completion --workflows:\n%s%s", out.stdout, out.stderr)
+	}
+	if out := petiole(t, "", "pads"); out.code != 0 {
+		t.Fatalf("petiole pads: exit %d\n%s", out.code, out.stderr)
 	}
 
 	dir = t.TempDir()
@@ -179,11 +188,12 @@ comp petiole status plot-1 ''
 comp petiole workflows c
 comp petiole help st
 comp petiole completion ''
+comp petiole pads ring-
 `
 	out := shell(t, dir, script, ".sh", bash, "--norc", "--noprofile")
 	check(t, "bash", out, completions(out, strings.TrimSpace), map[string]string{
 		"petiole me":                      "measure",
-		"petiole ":                        "cancel,completion,help,login,logout,measure,open,status,version,workflows",
+		"petiole ":                        "cancel,completion,help,login,logout,measure,open,pads,status,version,workflows",
 		"petiole --workflow ":             "calibration,leaf_area",
 		"petiole measure --wo":            "--workflow",
 		"petiole measure --workflow ":     "calibration,leaf_area",
@@ -196,6 +206,7 @@ comp petiole completion ''
 		"petiole workflows c":             "calibration",
 		"petiole help st":                 "status",
 		"petiole completion ":             "bash,fish,powershell,zsh",
+		"petiole pads ring-":              "ring-4x4-kpnw,ring-orig",
 	})
 }
 
@@ -234,7 +245,7 @@ print -r -- READY
 	t.Setenv("ZDOTDIR", home)
 	lines := []string{
 		"petiole me", "petiole measure --dr", "petiole measure --workflow le", "petiole measure --workflow=ca",
-		"petiole status a", "petiole open plot-", "petiole completion f", "petiole help wo",
+		"petiole status a", "petiole open plot-", "petiole completion f", "petiole help wo", "petiole pads ring-4",
 	}
 	script := hook + `zmodload zsh/zpty
 for line in ` + strings.Join(quoteAll(lines), " ") + `; do
@@ -257,6 +268,7 @@ done
 		"petiole open plot-":            "petiole open plot-1/",
 		"petiole completion f":          "petiole completion fish ",
 		"petiole help wo":               "petiole help workflows ",
+		"petiole pads ring-4":           "petiole pads ring-4x4-kpnw ",
 	})
 }
 
@@ -277,7 +289,7 @@ func TestFishCompletesPetiole(t *testing.T) {
 	dir := installed(t)
 	lines := []string{
 		"petiole meas", "petiole measure --workflow ", "petiole measure --workflow=le", "petiole measure --limit ",
-		"petiole measure ", "petiole status ", "petiole status plot-1 ", "petiole completion ",
+		"petiole measure ", "petiole status ", "petiole status plot-1 ", "petiole completion ", "petiole pads ",
 	}
 	script := `if set -q PETIOLE_TEST_FISH_FUNCTIONS
     set -g fish_function_path $PETIOLE_TEST_FISH_FUNCTIONS $fish_function_path
@@ -298,6 +310,7 @@ end
 		"petiole status ":               "plot two/,plot-1/",
 		"petiole status plot-1 ":        "",
 		"petiole completion ":           "bash,fish,powershell,zsh",
+		"petiole pads ":                 "ring-4x4-kpnw,ring-orig",
 	})
 }
 
@@ -317,7 +330,7 @@ func TestPowerShellCompletesPetiole(t *testing.T) {
 	lines := []string{
 		"petiole me", "petiole measure --wo", "petiole measure --workflow ", "petiole measure --workflow=le",
 		"petiole measure --limit ", "petiole measure ", "petiole status ", "petiole status plot-1 ",
-		"petiole workflows c", "petiole completion p", "petiole help st",
+		"petiole workflows c", "petiole completion p", "petiole help st", "petiole pads ring-o",
 	}
 	var quoted []string
 	for _, line := range lines {
@@ -363,6 +376,7 @@ foreach ($line in @(` + strings.Join(quoted, ", ") + `)) {
 			"petiole workflows c":           "calibration",
 			"petiole completion p":          "powershell",
 			"petiole help st":               "status",
+			"petiole pads ring-o":           "ring-orig",
 		})
 	}
 }

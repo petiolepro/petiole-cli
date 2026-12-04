@@ -41,6 +41,16 @@ _petiole_workflows() {
     done < <(petiole completion --workflows 2>/dev/null)
 }
 
+# _petiole_pads: the ids of the pads, as petiole last saw them.
+_petiole_pads() {
+    local id
+    while IFS= read -r id; do
+        if [[ $id == "$cur"* ]]; then
+            COMPREPLY+=("$id")
+        fi
+    done < <(petiole completion --pads 2>/dev/null)
+}
+
 # _petiole_paths [-d]: the files and folders, or the folders alone.
 _petiole_paths() {
     local path
@@ -147,6 +157,8 @@ _petiole() {
 				fmt.Fprintln(w, "        _petiole_paths -d")
 			case completeWorkflows:
 				fmt.Fprintln(w, "        _petiole_workflows")
+			case completePads:
+				fmt.Fprintln(w, "        _petiole_pads")
 			default:
 				fmt.Fprintf(w, "        _petiole_offer %s\n", strings.Join(c.words(command.complete), " "))
 			}
@@ -179,6 +191,13 @@ _petiole_workflows() {
   _wanted workflows expl workflow compadd -a ids
 }
 
+# _petiole_pads: the ids of the pads, as petiole last saw them.
+_petiole_pads() {
+  local -a ids
+  ids=(${(f)"$(petiole completion --pads 2>/dev/null)"})
+  _wanted pads expl pad compadd -a ids
+}
+
 _petiole() {
   local curcontext=$curcontext state state_descr line ret=1
   typeset -A opt_args
@@ -209,7 +228,7 @@ _petiole() {
 		for _, f := range command.flags {
 			specs = append(specs, zshFlag(f, ""))
 		}
-		message := map[completion]string{completePaths: "folder or photo", completeFolders: "folder", completeWorkflows: "workflow", completeCommands: "command", completeShells: "shell"}[command.complete]
+		message := map[completion]string{completePaths: "folder or photo", completeFolders: "folder", completeWorkflows: "workflow", completePads: "pad", completeCommands: "command", completeShells: "shell"}[command.complete]
 		switch command.complete {
 		case completePaths:
 			specs = append(specs, zshQuote("1:"+message+":_files"))
@@ -218,6 +237,8 @@ _petiole() {
 			specs = append(specs, zshQuote("1:"+message+":_path_files -/"))
 		case completeWorkflows:
 			specs = append(specs, zshQuote("1:"+message+":_petiole_workflows"))
+		case completePads:
+			specs = append(specs, zshQuote("1:"+message+":_petiole_pads"))
 		case completeCommands, completeShells:
 			specs = append(specs, zshQuote("1:"+message+":("+strings.Join(c.words(command.complete), " ")+")"))
 		}
@@ -338,6 +359,8 @@ complete -c petiole -f
 			fmt.Fprintf(w, "complete -c petiole -n %s -a '(__fish_complete_directories (commandline -ct))'\n", room)
 		case completeWorkflows:
 			fmt.Fprintf(w, "complete -c petiole -n %s -a '(petiole completion --workflows 2>/dev/null)'\n", room)
+		case completePads:
+			fmt.Fprintf(w, "complete -c petiole -n %s -a '(petiole completion --pads 2>/dev/null)'\n", room)
 		default:
 			fmt.Fprintf(w, "complete -c petiole -n %s -a %s\n", room, fishQuote(strings.Join(c.words(command.complete), " ")))
 		}
@@ -393,7 +416,7 @@ Register-ArgumentCompleter -Native -CommandName 'petiole', 'petiole.exe' -Script
 		for _, word := range c.words(command.complete) {
 			words = append(words, psQuote(word))
 		}
-		arguments := map[completion]string{completePaths: "paths", completeFolders: "folders", completeWorkflows: "workflows", completeCommands: "words", completeShells: "words"}[command.complete]
+		arguments := map[completion]string{completePaths: "paths", completeFolders: "folders", completeWorkflows: "workflows", completePads: "pads", completeCommands: "words", completeShells: "words"}[command.complete]
 		fmt.Fprintf(w, "        %s = @{\n            Summary = %s\n            Flags = [ordered]@{ %s }\n            Most = %d\n            Arguments = %s\n            Words = @(%s)\n        }\n",
 			psQuote(command.name), psQuote(command.summary), strings.Join(flags, "; "), command.most, psQuote(arguments), strings.Join(words, ", "))
 	}
@@ -487,6 +510,13 @@ Register-ArgumentCompleter -Native -CommandName 'petiole', 'petiole.exe' -Script
             }
             'workflows' {
                 foreach ($id in @(petiole completion --workflows 2>$null)) {
+                    if ($id.StartsWith($wordToComplete)) {
+                        [System.Management.Automation.CompletionResult]::new($id, $id, 'ParameterValue', $id)
+                    }
+                }
+            }
+            'pads' {
+                foreach ($id in @(petiole completion --pads 2>$null)) {
                     if ($id.StartsWith($wordToComplete)) {
                         [System.Management.Automation.CompletionResult]::new($id, $id, 'ParameterValue', $id)
                     }

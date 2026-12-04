@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,8 @@ type fixture struct {
 	workflows string
 	// cache is Env.Cache: "" keeps nothing.
 	cache string
+	// pads is the API's registry of pads, when not testdata/pads.json.
+	pads string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -74,6 +78,17 @@ func newFixture(t *testing.T) *fixture {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"type":"https://docs.petiole.pro/errors/authentication_required","title":"An API key is required.","status":401,"code":"authentication_required","requestId":"req_01"}`))
+			return
+		}
+		if r.URL.Path == "/v1/pads" {
+			if f.pads == "" {
+				data, err := os.ReadFile(filepath.Join("testdata", "pads.json"))
+				if err != nil {
+					t.Error(err)
+				}
+				f.pads = string(data)
+			}
+			w.Write([]byte(f.pads))
 			return
 		}
 		if f.workflows != "" {

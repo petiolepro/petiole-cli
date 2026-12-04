@@ -46,9 +46,11 @@ const (
 	// completePaths are the files and folders.
 	completePaths
 	completeFolders
-	// completeWorkflows are the ids of the workflows the key may use, as
-	// petiole last saw them.
+	// completeWorkflows are the names of the workflows the key may use,
+	// as petiole last saw them.
 	completeWorkflows
+	// completePads are the ids of the pads, as petiole last saw them.
+	completePads
 	completeCommands
 	completeShells
 )
@@ -209,6 +211,21 @@ func Commands() []Command {
 			},
 		},
 		{
+			Name:    "pads",
+			Args:    "[pad]",
+			MaxArgs: 1,
+			Summary: "list the calibration pads, the workflows of this key that\ntake each, and where to print it",
+			Exits: []ExitCode{
+				{ExitOK, "the pads, or the one given, are listed"},
+				{ExitFailed, "the pad given is none of the registry's; or it could not ask the API, and said why"},
+			},
+			complete: completePads,
+			define: func(set *flag.FlagSet) runner {
+				asJSON := set.Bool("json", false, "print JSON, for a script")
+				return func(ctx context.Context, env Env, args []string) int { return listPads(ctx, env, *asJSON, args) }
+			},
+		},
+		{
 			Name:     "open",
 			Args:     "[folder]",
 			MaxArgs:  1,
@@ -232,12 +249,15 @@ func Commands() []Command {
 			MaxArgs: 1,
 			Summary: "print the script with which a shell completes petiole's\ncommands, flags and folders on Tab",
 			Exits: []ExitCode{
-				{ExitOK, "the script is printed; with --workflows, the ids, or nothing when none was seen"},
+				{ExitOK, "the script is printed; with --workflows or --pads, the names or the ids, or nothing when none was seen"},
 			},
 			complete: completeShells,
 			define: func(set *flag.FlagSet) runner {
-				ids := set.Bool("workflows", false, "print the names of the workflows this computer last saw the key may use, a line each, which the scripts complete --workflow with; no shell is then named")
-				return func(_ context.Context, env Env, args []string) int { return runCompletion(env, *ids, args) }
+				workflows := set.Bool("workflows", false, "print the names of the workflows this computer last saw the key may use, a line each, which the scripts complete --workflow with; no shell is then named")
+				pads := set.Bool("pads", false, "print the ids of the pads this computer last saw, a line each, which the scripts complete petiole pads with; no shell is then named")
+				return func(_ context.Context, env Env, args []string) int {
+					return runCompletion(env, *workflows, *pads, args)
+				}
 			},
 		},
 		{
