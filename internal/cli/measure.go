@@ -177,7 +177,7 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	}
 	s := newSession(env, client, base, workflow)
 	s.dailyLimit = dailyLimit
-	workflows, err := s.client.Workflows(ctx)
+	workflows, err := keyWorkflows(ctx, env, s.client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed

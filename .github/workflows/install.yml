@@ -52,6 +52,35 @@ jobs:
           out="$(petiole status 2>&1)"; code=$?
           echo "$out"
           test "$code" -eq 1 && echo "$out" | grep -q "Not signed in"
+      - name: petiole me, then Tab, is petiole measure in zsh, as Homebrew installed it
+        timeout-minutes: 5
+        run: |
+          prefix="$(brew --prefix)"
+          ls -l "$prefix/share/zsh/site-functions/_petiole" "$prefix/etc/bash_completion.d/petiole" "$prefix/share/fish/vendor_completions.d/petiole.fish"
+          home="$(mktemp -d)"
+          echo 'unsetopt global_rcs' > "$home/.zshenv"
+          cat > "$home/.zshrc" <<'EOF'
+          fpath=("$PETIOLE_FUNCTIONS" $fpath)
+          PS1=''
+          autoload -Uz compinit && compinit -u -D
+          _said() { print -r -- $'\n'"LINE:$BUFFER"$'\n'"SAID"; exit }
+          zle -N _said
+          bindkey '^I' complete-word
+          bindkey '^X' _said
+          print -r -- READY
+          EOF
+          cat > "$home/type.zsh" <<'EOF'
+          zmodload zsh/zpty
+          zpty z zsh -i
+          zpty -r z out '*READY*'
+          zpty -w -n z 'petiole me'$'\t\C-x'
+          zpty -r z out '*SAID*'
+          said=(${(M)${(f)${out//$'\r'/}}:#LINE:*})
+          print -r -- "${said#LINE:}"
+          EOF
+          line="$(ZDOTDIR="$home" PETIOLE_FUNCTIONS="$prefix/share/zsh/site-functions" zsh -f "$home/type.zsh")"
+          echo "[$line]"
+          test "$line" = "petiole measure "
 
   windows:
     runs-on: windows-latest
@@ -76,6 +105,13 @@ jobs:
           $out
           if ($LASTEXITCODE -ne 1 -or $out -notmatch "Not signed in") { exit 1 }
           exit 0
+      - name: petiole me, then Tab, is petiole measure in PowerShell, with the line Scoop's notes give
+        shell: pwsh
+        run: |
+          petiole completion powershell | Out-String | Invoke-Expression
+          $found = @((TabExpansion2 -inputScript 'petiole me' -cursorColumn 10).CompletionMatches | ForEach-Object { $_.CompletionText })
+          "[$($found -join ',')]"
+          if ($found -notcontains 'measure') { exit 1 }
 
   linux:
     runs-on: ubuntu-latest
@@ -93,3 +129,10 @@ jobs:
           test "$(./petiole version)" = "petiole ${VERSION#v}"
           set +e
           ./petiole status; test $? -eq 1
+      - name: petiole me, then Tab, is petiole measure in bash
+        run: |
+          eval "$(./petiole completion bash)"
+          COMP_WORDS=(petiole me) COMP_CWORD=1
+          _petiole
+          echo "[${COMPREPLY[*]}]"
+          test "${COMPREPLY[*]}" = measure

@@ -102,7 +102,7 @@ func status(ctx context.Context, env Env, asJSON bool, workflow string, paths []
 	}
 
 	client := env.Client(base, key)
-	workflows, err := client.Workflows(ctx)
+	workflows, err := keyWorkflows(ctx, env, client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "petiole status: %s is %s.\n", Mask(key), source.Words())
 		fmt.Fprintln(env.Stderr, explain(err, base))

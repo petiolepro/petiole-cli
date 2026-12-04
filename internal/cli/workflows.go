@@ -30,7 +30,7 @@ func listWorkflows(ctx context.Context, env Env, asJSON bool, ids []string) int 
 	if client == nil {
 		return code
 	}
-	given, err := client.Workflows(ctx)
+	given, err := keyWorkflows(ctx, env, client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return ExitFailed

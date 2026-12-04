@@ -61,6 +61,8 @@ type fixture struct {
 	calls    int
 	// workflows is the API's list of workflows, when not the fixture's two.
 	workflows string
+	// cache is Env.Cache: "" keeps nothing.
+	cache string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -104,6 +106,7 @@ func (f *fixture) run(args ...string) int {
 		Client: func(origin, key string) *api.Client {
 			return &api.Client{BaseURL: origin, Key: key, UserAgent: "petiole-cli/test", Sleep: func(time.Duration) {}}
 		},
+		Cache: f.cache,
 	}
 	if f.typed != nil {
 		env.ReadSecret = func(string) (string, error) { return *f.typed, nil }

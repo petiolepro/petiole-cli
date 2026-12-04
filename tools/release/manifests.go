@@ -55,6 +55,7 @@ class Petiole < Formula
 
   def install
     bin.install "petiole"
+    generate_completions_from_executable(bin/"petiole", "completion", shells: [:bash, :zsh, :fish])
   end
 
   test do
@@ -83,6 +84,7 @@ func Scoop(version string, archives []Archive) string {
 			"arm64": arch("arm64"),
 		},
 		"bin":      "petiole.exe",
+		"notes":    scoopNotes,
 		"checkver": map[string]string{"github": homepage},
 		"autoupdate": map[string]any{
 			"architecture": map[string]any{
@@ -95,6 +97,14 @@ func Scoop(version string, archives []Archive) string {
 	data, _ := json.MarshalIndent(manifest, "", "    ")
 
 	return string(data) + "\n"
+}
+
+// scoopNotes are what Scoop says once petiole is installed: the line
+// that has PowerShell complete petiole on Tab, which Scoop cannot put in
+// a profile itself.
+var scoopNotes = []string{
+	"To complete petiole's commands on Tab in PowerShell, add this line to your profile, $PROFILE:",
+	"    petiole completion powershell | Out-String | Invoke-Expression",
 }
 
 // wingetID is the package's identifier in winget's repository.

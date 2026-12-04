@@ -103,14 +103,17 @@ func TestLoginStatusLogoutWithTheSystemsCredentialStore(t *testing.T) {
 	defer server.Close()
 	account := strings.TrimPrefix(server.URL, "http://")
 
-	// The file of keys goes to a folder of the test's own, but on macOS,
-	// where it is under $HOME, which the Keychain also depends on.
+	// The file of keys goes to a folder of the test's own, and so do the
+	// workflows seen, but on macOS, where both are under $HOME, which the
+	// Keychain also depends on.
 	switch runtime.GOOS {
 	case "windows":
 		t.Setenv("AppData", t.TempDir())
+		t.Setenv("LocalAppData", t.TempDir())
 	case "darwin":
 	default:
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	}
 	t.Setenv(credentials.EnvKey, "")
 	t.Setenv(cli.EnvAPI, server.URL)

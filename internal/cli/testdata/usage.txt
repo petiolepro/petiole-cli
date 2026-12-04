@@ -4,17 +4,19 @@ In a terminal, petiole alone checks the folder it is run in and shows
 what it would send; Enter sends it, and the run is followed live.
 
 Usage:
-  petiole login      keep an API key on this computer
-  petiole measure    measure the photos of this folder, or of the one given
-  petiole cancel     stop this folder's batches on the platform; the photos not
-                     yet run are not run, at no cost
-  petiole status     say which key is kept, what it may use, and where
-                     this folder's runs stand
-  petiole workflows  list the workflows this key may use, and what each takes
-  petiole open       open this folder's results
-  petiole logout     remove the key from this computer
-  petiole version    print the version
-  petiole help       print this, or a command's usage
+  petiole login       keep an API key on this computer
+  petiole measure     measure the photos of this folder, or of the one given
+  petiole cancel      stop this folder's batches on the platform; the photos not
+                      yet run are not run, at no cost
+  petiole status      say which key is kept, what it may use, and where
+                      this folder's runs stand
+  petiole workflows   list the workflows this key may use, and what each takes
+  petiole open        open this folder's results
+  petiole logout      remove the key from this computer
+  petiole completion  print the script with which a shell completes petiole's
+                      commands, flags and folders on Tab
+  petiole version     print the version
+  petiole help        print this, or a command's usage
 
 A key is made at https://platform.petiole.pro/keys.
 In a script, give it in the PETIOLE_API_KEY variable instead of logging in.

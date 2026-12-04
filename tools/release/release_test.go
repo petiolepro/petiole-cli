@@ -47,7 +47,8 @@ func TestTheFormulaHasEachArchiveForItsSystem(t *testing.T) {
 		}
 	}
 	arm := strings.Index(formula, "on_macos do\n    on_arm do\n      url \"https://github.com/petiolepro/petiole-cli/releases/download/v1.2.3/petiole_1.2.3_darwin_arm64.tar.gz\"")
-	if arm < 0 || !strings.Contains(formula, `assert_match "petiole 1.2.3"`) || len(description) >= 80 {
+	completions := `generate_completions_from_executable(bin/"petiole", "completion", shells: [:bash, :zsh, :fish])`
+	if arm < 0 || !strings.Contains(formula, `assert_match "petiole 1.2.3"`) || !strings.Contains(formula, completions) || len(description) >= 80 {
 		t.Fatalf("formula:\n%s", formula)
 	}
 }
@@ -56,6 +57,7 @@ func TestScoopsManifestIsJSONOfTheWindowsArchives(t *testing.T) {
 	var manifest struct {
 		Version      string
 		Bin          string
+		Notes        []string
 		Architecture map[string]struct{ URL, Hash string }
 		Autoupdate   struct {
 			Architecture map[string]struct{ URL string }
@@ -68,6 +70,9 @@ func TestScoopsManifestIsJSONOfTheWindowsArchives(t *testing.T) {
 	x64, arm := manifest.Architecture["64bit"], manifest.Architecture["arm64"]
 	if manifest.Version != "1.2.3" || manifest.Bin != "petiole.exe" || x64.URL != find(archives, "windows", "amd64").URL("1.2.3") || x64.Hash != find(archives, "windows", "amd64").SHA256 || arm.Hash != find(archives, "windows", "arm64").SHA256 {
 		t.Fatalf("manifest = %+v", manifest)
+	}
+	if len(manifest.Notes) != 2 || manifest.Notes[1] != "    petiole completion powershell | Out-String | Invoke-Expression" {
+		t.Fatalf("notes = %q", manifest.Notes)
 	}
 	if manifest.Autoupdate.Architecture["64bit"].URL != "https://github.com/petiolepro/petiole-cli/releases/download/v$version/petiole_$version_windows_amd64.zip" || manifest.Autoupdate.Hash.URL != "$baseurl/SHA256SUMS" {
 		t.Fatalf("autoupdate = %+v", manifest.Autoupdate)

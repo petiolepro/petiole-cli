@@ -52,7 +52,7 @@ func login(ctx context.Context, env Env, withKey bool) int {
 		return ExitFailed
 	}
 
-	workflows, err := env.Client(base, key).Workflows(ctx)
+	workflows, err := keyWorkflows(ctx, env, env.Client(base, key), base)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole login:", explain(err, base))
 		if strings.HasPrefix(key, "ptl_test_") {

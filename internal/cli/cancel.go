@@ -57,7 +57,7 @@ func cancelBatches(ctx context.Context, env Env, workflow string, args []string)
 		fmt.Fprintf(env.Stderr, "%s: nothing was measured in %s, nor in a folder above it, so nothing is to be cancelled.\n", name, where)
 		return ExitFailed
 	}
-	workflows, err := client.Workflows(ctx)
+	workflows, err := keyWorkflows(ctx, env, client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return ExitFailed

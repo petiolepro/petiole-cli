@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"syscall"
@@ -74,6 +75,9 @@ func main() {
 			}
 		},
 		Open: cli.OpenFolder,
+	}
+	if cache, err := os.UserCacheDir(); err == nil {
+		env.Cache = filepath.Join(cache, "petiole")
 	}
 	// The live view takes a terminal that both reads keys and shows it.
 	if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv(cli.EnvTerm) != cli.TermDumb {

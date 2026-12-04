@@ -31,10 +31,31 @@ type Command struct {
 	// Exits are what its exit codes mean, where they say more than
 	// ExitCodes.
 	Exits []ExitCode
+	// complete is what a shell completes its arguments with, on Tab.
+	complete completion
 	// define declares its flags on set, and gives what runs it once they
 	// are parsed. A command has no other way to a flag.
 	define func(set *flag.FlagSet) runner
 }
+
+// A completion is what a shell completes a command's arguments with.
+type completion int
+
+const (
+	completeNothing completion = iota
+	// completePaths are the files and folders.
+	completePaths
+	completeFolders
+	// completeWorkflows are the ids of the workflows the key may use, as
+	// petiole last saw them.
+	completeWorkflows
+	completeCommands
+	completeShells
+)
+
+// flagWorkflow is the flag that names a workflow, whose value a shell
+// completes with the ids of those the key may use.
+const flagWorkflow = "workflow"
 
 // runner runs a command with its arguments, its flags parsed.
 type runner func(ctx context.Context, env Env, args []string) int
@@ -125,6 +146,7 @@ func Commands() []Command {
 				{ExitFailed, "a person should look: a photo that could not be read, or a batch the API refused; a batch that stopped as its first photos could not be measured, whose rest --again sends once they are checked; or it could not run, and said why"},
 				{ExitAgain, "not finished, and running it again goes on from here: stopped, the day's limit reached or --limit, photos still running or waiting in a batch not started, photos that failed or a result not read, which the next run sends or reads"},
 			},
+			complete: completePaths,
 			define: func(set *flag.FlagSet) runner {
 				var o measureOptions
 				set.BoolVar(&o.dryRun, "dry-run", false, "check the folder and say what would be sent, and send nothing")
@@ -151,19 +173,21 @@ func Commands() []Command {
 				{ExitFailed, "it could not cancel a batch, and said why"},
 				{ExitAgain, "it stopped before the batches were cancelled: the platform goes on cancelling them, and running it again follows them"},
 			},
+			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
-				workflow := set.String("workflow", "", "cancel the batches of workflow `id` alone, and not every workflow's")
+				workflow := set.String(flagWorkflow, "", "cancel the batches of workflow `id` alone, and not every workflow's")
 				return func(ctx context.Context, env Env, args []string) int { return cancelBatches(ctx, env, *workflow, args) }
 			},
 		},
 		{
-			Name:    "status",
-			Args:    "[folder]",
-			MaxArgs: 1,
-			Summary: "say which key is kept, what it may use, and where\nthis folder's runs stand",
+			Name:     "status",
+			Args:     "[folder]",
+			MaxArgs:  1,
+			Summary:  "say which key is kept, what it may use, and where\nthis folder's runs stand",
+			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
 				asJSON := set.Bool("json", false, "print JSON, for a script")
-				workflow := set.String("workflow", "", "say where this folder's runs of workflow `id` stand, and not every workflow's")
+				workflow := set.String(flagWorkflow, "", "say where this folder's runs of workflow `id` stand, and not every workflow's")
 				return func(ctx context.Context, env Env, args []string) int {
 					return status(ctx, env, *asJSON, *workflow, args)
 				}
@@ -178,18 +202,20 @@ func Commands() []Command {
 				{ExitOK, "the key's workflows, or the one given, are listed; a key with none says so"},
 				{ExitFailed, "the workflow given is not one this key may use; or it could not ask the API, and said why"},
 			},
+			complete: completeWorkflows,
 			define: func(set *flag.FlagSet) runner {
 				asJSON := set.Bool("json", false, "print JSON, for a script")
 				return func(ctx context.Context, env Env, args []string) int { return listWorkflows(ctx, env, *asJSON, args) }
 			},
 		},
 		{
-			Name:    "open",
-			Args:    "[folder]",
-			MaxArgs: 1,
-			Summary: "open this folder's results",
+			Name:     "open",
+			Args:     "[folder]",
+			MaxArgs:  1,
+			Summary:  "open this folder's results",
+			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
-				workflow := set.String("workflow", "", "open the results of workflow `id` alone, in "+folder.Out+"/<id>, or "+folder.Out+" for "+Workflow)
+				workflow := set.String(flagWorkflow, "", "open the results of workflow `id` alone, in "+folder.Out+"/<id>, or "+folder.Out+" for "+Workflow)
 				return func(_ context.Context, env Env, args []string) int { return open(env, *workflow, args) }
 			},
 		},
@@ -198,6 +224,20 @@ func Commands() []Command {
 			Summary: "remove the key from this computer",
 			define: func(*flag.FlagSet) runner {
 				return func(_ context.Context, env Env, _ []string) int { return logout(env) }
+			},
+		},
+		{
+			Name:    "completion",
+			Args:    strings.Join(shellNames(), "|"),
+			MaxArgs: 1,
+			Summary: "print the script with which a shell completes petiole's\ncommands, flags and folders on Tab",
+			Exits: []ExitCode{
+				{ExitOK, "the script is printed; with --workflows, the ids, or nothing when none was seen"},
+			},
+			complete: completeShells,
+			define: func(set *flag.FlagSet) runner {
+				ids := set.Bool("workflows", false, "print the ids of the workflows this computer last saw the key may use, a line each, which the scripts complete --workflow with; no shell is then named")
+				return func(_ context.Context, env Env, args []string) int { return runCompletion(env, *ids, args) }
 			},
 		},
 		{
@@ -212,11 +252,12 @@ func Commands() []Command {
 			},
 		},
 		{
-			Name:    "help",
-			Aliases: []string{"--help", "-h"},
-			Args:    "[command]",
-			MaxArgs: 1,
-			Summary: "print this, or a command's usage",
+			Name:     "help",
+			Aliases:  []string{"--help", "-h"},
+			Args:     "[command]",
+			MaxArgs:  1,
+			Summary:  "print this, or a command's usage",
+			complete: completeCommands,
 			define: func(*flag.FlagSet) runner {
 				return func(_ context.Context, env Env, args []string) int { return help(env, args) }
 			},
@@ -227,7 +268,7 @@ func Commands() []Command {
 // workflowFlag declares --workflow, the workflow the photos are run
 // through: the leaf area unless it is given.
 func workflowFlag(set *flag.FlagSet) *string {
-	return set.String("workflow", Workflow, "run the photos through workflow `id`, one this key may use: petiole workflows lists them")
+	return set.String(flagWorkflow, Workflow, "run the photos through workflow `id`, one this key may use: petiole workflows lists them")
 }
 
 // find is the command of a name or an alias; "" is petiole alone.
@@ -292,8 +333,11 @@ A key is made at ` + KeysPage + `.
 In a script, give it in the ` + credentials.EnvKey + ` variable instead of logging in.
 `
 
+// usageWidth is the room for a command's name in the usage.
+const usageWidth = len("completion")
+
 // usageIndent is where a command's summary starts in the usage.
-const usageIndent = len("  petiole ") + 11
+const usageIndent = len("  petiole ") + usageWidth + 2
 
 // Usage is what petiole is, and its commands.
 func Usage() string {
@@ -304,7 +348,7 @@ func Usage() string {
 			continue
 		}
 		summary := strings.ReplaceAll(command.Summary, "\n", "\n"+strings.Repeat(" ", usageIndent))
-		fmt.Fprintf(&text, "  petiole %-10s %s\n", command.Name, summary)
+		fmt.Fprintf(&text, "  petiole %-*s  %s\n", usageWidth, command.Name, summary)
 	}
 	text.WriteString(usageFoot)
 

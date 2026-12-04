@@ -63,6 +63,10 @@ type Env struct {
 	Screen tui.Screen
 	// Open opens a folder in the system's file manager; nil for none.
 	Open func(dir string) error
+	// Cache is the folder of what petiole keeps to complete a command
+	// line on Tab: the ids of the workflows the key may use, as the API
+	// last listed them. "" keeps nothing, as in a test.
+	Cache string
 }
 
 // Run runs the command of args and returns its exit code.
