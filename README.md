@@ -2,7 +2,7 @@
 
 The command line of the [Petiole API](https://platform.petiole.pro/docs/en/cli): measure plants in photos from a terminal.
 
-It keeps your API key, and measures the leaf area in a folder of photos: it checks the folder, sends the photos as batches of `leaf_area_v1` that the platform runs whether the terminal stays open or not, follows them to their end, and writes beside the photos a table of their leaves and the photos with their leaves drawn. What was sent is recorded, so the next run sends only what is new.
+It keeps your API key, and measures the leaf area in a folder of photos: it checks the folder, sends the photos as batches of `leaf_area` that the platform runs whether the terminal stays open or not, follows them to their end, and writes beside the photos a table of their leaves and the photos with their leaves drawn. What was sent is recorded, so the next run sends only what is new.
 
 You need an API key of the Petiole Platform. Access is by invitation for now: [ask for access](https://petiole.pro/company/contact/).
 
@@ -14,15 +14,15 @@ Make an API key at https://platform.petiole.pro/keys and paste it here.
 API key (it is not shown):
 Signed in with ptl_live_…Q7hc, kept in the system's credential store.
 This key may use 1 workflow:
-  leaf_area_v1
+  leaf_area
 
 $ cd leaf-photos && petiole measure --plain
-Checking /home/me/leaf-photos for leaf_area_v1, which takes JPEG and PNG up to 20 MB.
+Checking /home/me/leaf-photos for leaf_area, which takes JPEG and PNG up to 20 MB.
     11  photos to send
      1  not sent:
-          plot-1/leaf-12.heic  HEIC; leaf_area_v1 takes JPEG and PNG
+          plot-1/leaf-12.heic  HEIC; leaf_area takes JPEG and PNG
 Today, UTC, this key has made 4 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 4,996 are left.
-Sending 11 photos in 1 batch of leaf_area_v1; the platform runs them, 10 at a time, whether this goes on or not.
+Sending 11 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not.
 Batch bat_01M8Q31Y3C7BV0JBN3SQBGXGXR made for 11 photos; putting them to its uploads.
 Batch bat_01M8Q31Y3C7BV0JBN3SQBGXGXR started: the platform runs it whether this goes on or not.
 [ 1/11]  plot-2/leaf-07.jpg  measured: 1 leaf, 45.7 cm²

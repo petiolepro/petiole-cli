@@ -23,6 +23,10 @@ import (
 // Options says how a run goes.
 type Options struct {
 	Workflow string
+	// Version is the version of the workflow's measurement live now, as
+	// the API's list of workflows says; "" when it does not. A photo the
+	// measurement ends without measuring keeps it in the record.
+	Version string
 	// AtOnce bounds the analyses that have not ended, under the
 	// organisation's cap, 10 unless it was raised.
 	AtOnce int
@@ -168,6 +172,9 @@ type collect struct {
 
 type collected struct {
 	collect
+	// version is the version of the measurement that measured it, as
+	// its result names it.
+	version      string
 	leaves       []folder.Leaf
 	objects      []folder.Object
 	marked       string
@@ -661,6 +668,7 @@ func (r *runner) update(id string, analysis api.Analysis) {
 	if analysis.Final {
 		entry.Code = analysis.Code
 		entry.Reason = analysis.Reason
+		r.stamp(entry)
 		delete(r.flights, id)
 	}
 	step := ""

@@ -55,6 +55,10 @@ type Plan struct {
 	// again.
 	Measured    int
 	NotMeasured int
+	// Earlier counts those of NotMeasured that the measurement ended
+	// without measuring at an earlier version than the one live now,
+	// which may measure them.
+	Earlier int
 	// Stopped counts the photos a batch's stop kept from running, which
 	// are sent again only when asked.
 	Stopped int
@@ -68,8 +72,9 @@ type Plan struct {
 // ones still running, alone or in a batch, are followed; the rest are
 // left as they are. A photo a batch's stop kept from running is sent
 // again only with again. A photo is read whole to be told apart, unless
-// its size and time match what was sent.
-func (r *Record) Plan(check Check, again bool) Plan {
+// its size and time match what was sent. live is the version of the
+// workflow's measurement live now; "" when it is not known.
+func (r *Record) Plan(check Check, again bool, live string) Plan {
 	var plan Plan
 	batches := map[string]*FollowBatch{}
 	var order []string
@@ -97,6 +102,9 @@ func (r *Record) Plan(check Check, again bool) Plan {
 				continue
 			case entry.Status == StatusCancelled || entry.Status == StatusRefused:
 				plan.NotMeasured++
+				if entry.Status == StatusCancelled && live != "" && entry.AlgorithmVersion != "" && entry.AlgorithmVersion != live {
+					plan.Earlier++
+				}
 				continue
 			case entry.Status == StatusSkipped && entry.Code == CodeBatchStopped && !again:
 				plan.Stopped++

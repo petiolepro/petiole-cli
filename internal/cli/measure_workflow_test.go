@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,15 +56,15 @@ func (b *bench) tableOf(workflow string) string {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	at := slices.Index(rows[0], "analysis")
 	for _, row := range rows[1:] {
-		last := len(row) - 1
-		if row[last] == "" {
+		if row[at] == "" {
 			continue
 		}
-		if entry := record.Photos[row[0]]; entry == nil || entry.Analysis != row[last] {
-			b.t.Errorf("%s is given analysis %s, and the record of %s has %+v", row[0], row[last], workflow, entry)
+		if entry := record.Photos[row[0]]; entry == nil || entry.Analysis != row[at] {
+			b.t.Errorf("%s is given analysis %s, and the record of %s has %+v", row[0], row[at], workflow, entry)
 		}
-		row[last] = "ANALYSIS"
+		row[at] = "ANALYSIS"
 	}
 	var out bytes.Buffer
 	csv.NewWriter(&out).WriteAll(rows)
@@ -91,7 +92,7 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	b.measureCode = b.measure(context.Background(), "--workflow", imageQuality)
 
 	b.expect(ExitOK,
-		"for image_quality_v1, which takes JPEG and PNG up to 1 MB.",
+		"for image_quality, which takes JPEG and PNG up to 1 MB.",
 		"plot 1/IMG_0001.jpg  checked: measurable",
 		"plot 2/IMG_0003.png  checked: retake (blurred)",
 		"plot 2/IMG_0005.jpg  checked: retake (too_dark, no_plant)",
@@ -121,7 +122,7 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	// none, and leaves its table as it was.
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "Sending 5 photos in 1 batch of leaf_area_v1", "plot 1/IMG_0001.jpg  measured: 2 leaves, 60.0 cm²", "Done: 5 sent; 4 measured, 1 not measured.")
+	b.expect(ExitOK, "Sending 5 photos in 1 batch of leaf_area", "plot 1/IMG_0001.jpg  measured: 2 leaves, 60.0 cm²", "Done: 5 sent; 4 measured, 1 not measured.")
 	if got := b.table(); got != leafArea {
 		t.Errorf("the leaf area's table is\n%s\nnot\n%s", got, leafArea)
 	}
@@ -146,21 +147,21 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	// status names both, from a folder inside the measured one.
 	t.Chdir(filepath.Join(b.dir, "plot 1"))
 	b.measureCode = b.command(context.Background(), "status")
-	b.expect(ExitOK, "Folder     "+b.dir+"\n           leaf_area_v1: 5 photos sent; 4 measured, 1 not measured\nBatch      ",
-		"\n           image_quality_v1: 5 photos sent; 5 measured\nBatch      ")
+	b.expect(ExitOK, "Folder     "+b.dir+"\n           leaf_area: 5 photos sent; 4 measured, 1 not measured\nBatch      ",
+		"\n           image_quality: 5 photos sent; 5 measured\nBatch      ")
 
 	b.measureCode = b.command(context.Background(), "status", "--json")
 	var got statusJSON
 	if err := json.Unmarshal(b.stdout.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Folder == nil || got.Folder.Workflow != Workflow || len(got.Folders) != 2 || got.Folders[1].Workflow != imageQuality || got.Folders[1].Photos.Measured != 5 {
+	if got.Folder == nil || got.Folder.Workflow != folder.LeafArea || len(got.Folders) != 2 || got.Folders[1].Workflow != imageQuality || got.Folders[1].Photos.Measured != 5 {
 		t.Fatalf("status --json: %+v", got)
 	}
 
 	b.measureCode = b.command(context.Background(), "status", "--workflow", imageQuality)
-	b.expect(ExitOK, "           image_quality_v1: 5 photos sent; 5 measured")
-	if strings.Contains(b.stdout.String(), "leaf_area_v1:") {
+	b.expect(ExitOK, "           image_quality: 5 photos sent; 5 measured")
+	if strings.Contains(b.stdout.String(), "leaf_area:") {
 		t.Errorf("status --workflow said another workflow's runs:\n%s", b.stdout.String())
 	}
 
@@ -179,7 +180,7 @@ func TestAWorkflowTheKeyMayNotUseIsRefused(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--workflow", "../elsewhere")
 
-	b.expect(ExitFailed, "petiole measure: this key may not use ../elsewhere; it may use calibration_v1, image_quality_v1, leaf_area_v1.")
+	b.expect(ExitFailed, "petiole measure: this key may not use ../elsewhere; it may use calibration, image_quality, leaf_area.")
 	if _, err := os.Stat(filepath.Join(b.dir, "Petiole")); !os.IsNotExist(err) {
 		t.Errorf("a folder of results was made: %v", err)
 	}
@@ -203,14 +204,14 @@ func TestPetioleAloneTakesAWorkflow(t *testing.T) {
 	exit := make(chan int)
 
 	go func() { exit <- b.command(context.Background(), "--workflow", imageQuality) }()
-	b.screen.waitFor("Enter sends 1 photo in 1 batch of image_quality_v1.")
+	b.screen.waitFor("Enter sends 1 photo in 1 batch of image_quality.")
 	b.screen.press('q')
 
-	if code := <-exit; code != ExitOK || !strings.Contains(b.stdout.String(), "for image_quality_v1, which takes JPEG and PNG") || b.api.posts != 0 {
+	if code := <-exit; code != ExitOK || !strings.Contains(b.stdout.String(), "for image_quality, which takes JPEG and PNG") || b.api.posts != 0 {
 		t.Fatalf("exit %d, %d sent:\n%s", code, b.api.posts, b.output())
 	}
 	b.screen = nil
-	if code := b.command(context.Background(), "--no-such-flag"); code != ExitUsage || !strings.Contains(b.stderr.String(), "Usage: petiole [--workflow id]") {
+	if code := b.command(context.Background(), "--no-such-flag"); code != ExitUsage || !strings.Contains(b.stderr.String(), "Usage: petiole [--workflow name]") {
 		t.Errorf("petiole --no-such-flag: exit %d\n%s", code, b.output())
 	}
 	if code := b.command(context.Background(), "--workflow", imageQuality, "-h"); code != ExitOK || !strings.Contains(b.stdout.String(), "petiole measures plants in photos") {

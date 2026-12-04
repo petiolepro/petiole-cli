@@ -22,7 +22,10 @@ type AnalysisResult struct {
 
 // ResultManifest is what an analysis measured.
 type ResultManifest struct {
-	Objects []ResultObject `json:"objects"`
+	// AlgorithmVersion is the version of the measurement that measured
+	// it.
+	AlgorithmVersion string         `json:"algorithmVersion"`
+	Objects          []ResultObject `json:"objects"`
 }
 
 // ResultObject is one object measured, its properties named and typed by

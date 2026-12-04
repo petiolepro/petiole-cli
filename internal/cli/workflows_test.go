@@ -18,19 +18,19 @@ const twoWorkflows = `{"object":"list","data":[` +
 	`{"id":"image_quality_v1","object":"workflow","name":"Image quality","description":"Whether a photo is sharp, lit and framed well enough to measure.","tags":[],"credits":"0.000","models":[],"inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":20971520,"requiresCalibrationPad":false},"objectTypes":["photo","calibration_pad"],"algorithmVersion":"1.2.0"}` +
 	`],"hasMore":false}`
 
-const leafAreaWords = `leaf_area_v1  Leaf area
+const leafAreaWords = `leaf_area  Leaf area
   Takes        JPEG, PNG and HEIC up to 20 MB, with the calibration pad in the photo
   Objects      leaf
-  Measurement  version 1.0.0
+  Measurement  leaf_area_v1, version 1.0.0
 
   The area and perimeter of each leaf in a photo, in cm², measured against
   the calibration pad beside it.
 `
 
-const imageQualityWords = `image_quality_v1  Image quality
+const imageQualityWords = `image_quality  Image quality
   Takes        JPEG and PNG up to 20 MB, with or without the calibration pad
   Objects      photo, calibration_pad
-  Measurement  version 1.2.0
+  Measurement  image_quality_v1, version 1.2.0
 
   Whether a photo is sharp, lit and framed well enough to measure.
 `
@@ -118,7 +118,7 @@ func TestWorkflowsOfOne(t *testing.T) {
 			args = append(args, "--json")
 		}
 		code := f.run(args...)
-		if code != ExitFailed || f.stdout.Len() != 0 || f.stderr.String() != "petiole workflows: this key may not use calibration_v1; it may use leaf_area_v1, image_quality_v1.\n" {
+		if code != ExitFailed || f.stdout.Len() != 0 || f.stderr.String() != "petiole workflows: this key may not use calibration_v1; it may use leaf_area, image_quality.\n" {
 			t.Fatalf("%v: exit %d\nstdout:\n%s\nstderr:\n%s", args, code, f.stdout.String(), f.stderr.String())
 		}
 	}
@@ -151,7 +151,7 @@ func TestWorkflowsOfAnAPIThatSaysLess(t *testing.T) {
 	if code := f.run("workflows"); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, f.output())
 	}
-	want := "leaf_area_v1  Leaf area\n  Takes        JPEG up to 1 MB, with the calibration pad in the photo\n  Objects      none\n"
+	want := "leaf_area  Leaf area\n  Takes        JPEG up to 1 MB, with the calibration pad in the photo\n  Objects      none\n  Measurement  leaf_area_v1\n"
 	if f.stdout.String() != want {
 		t.Fatalf("workflows printed:\n%s\nnot:\n%s", f.stdout.String(), want)
 	}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/petiolepro/petiole-cli/internal/folder"
 )
 
 // login asks for a key, checks it with one call and keeps it. A key the
@@ -70,7 +72,7 @@ func login(ctx context.Context, env Env, withKey bool) int {
 	fmt.Fprintf(env.Stdout, "Signed in with %s, %s.\n", Mask(key), source.Words())
 	fmt.Fprintln(env.Stdout, workflowWords(len(workflows)))
 	for _, workflow := range workflows {
-		fmt.Fprintf(env.Stdout, "  %s\n", workflow.ID)
+		fmt.Fprintf(env.Stdout, "  %s\n", folder.Name(workflow.ID))
 	}
 
 	return ExitOK

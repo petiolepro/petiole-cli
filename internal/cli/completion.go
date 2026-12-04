@@ -51,7 +51,8 @@ func shellNames() []string {
 }
 
 // runCompletion is petiole completion: the script of the shell named, or
-// with ids the workflows last seen, which the scripts ask for on Tab.
+// with ids the names of the workflows last seen, which the scripts ask
+// for on Tab.
 func runCompletion(env Env, ids bool, args []string) int {
 	const name = "petiole completion"
 	if ids {
@@ -252,8 +253,9 @@ func readSeen(dir string) (seen, bool) {
 	return kept, true
 }
 
-// lastSeen are the ids of the workflows the API petiole calls last
-// listed for the key; none when it was another API, or none was kept.
+// lastSeen are the names of the workflows the API petiole calls last
+// listed for the key, each once; none when it was another API, or none
+// was kept.
 func lastSeen(env Env) []string {
 	base, _, err := origin(env)
 	if err != nil || env.Cache == "" {
@@ -263,12 +265,12 @@ func lastSeen(env Env) []string {
 	if !ok || kept.API != base {
 		return nil
 	}
-	var ids []string
+	var names []string
 	for _, id := range kept.Workflows {
-		if folder.ValidWorkflow(id) {
-			ids = append(ids, id)
+		if name := folder.Name(id); folder.ValidWorkflow(id) && !slices.Contains(names, name) {
+			names = append(names, name)
 		}
 	}
 
-	return ids
+	return names
 }

@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/petiolepro/petiole-cli/internal/folder"
 )
 
 // fakeAPI is the API's analyses as far as the command uses them: it takes
@@ -54,6 +56,9 @@ type fakeAPI struct {
 	noList bool
 	// withoutLeafArea lists calibration_v1 alone.
 	withoutLeafArea bool
+	// version is the leaf area's measurement live now; an analysis
+	// keeps the one live when it was made, and its result names it.
+	version string
 	// outcomes end the leaf area's photos they name as they say, in
 	// place of their bytes, and outcomesOf any other workflow's;
 	// results counts the results read.
@@ -121,7 +126,7 @@ var aPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":1,"objec
 
 // fakeTakes are the workflows the fake takes analyses of, with the
 // object a photo of each holds when no outcome says otherwise.
-var fakeTakes = map[string]json.RawMessage{Workflow: aLeaf, "image_quality_v1": aPhoto}
+var fakeTakes = map[string]json.RawMessage{folder.LeafArea: aLeaf, "image_quality_v1": aPhoto}
 
 // aLeaf is the leaf of a photo with no outcome of its own: a square in
 // the middle of it, of 10 cm2.
@@ -139,6 +144,8 @@ type fakeAnalysis struct {
 	final     bool
 	left      int
 	createdAt string
+	// version is the measurement's live when it was made.
+	version string
 }
 
 type fakeSent struct {
@@ -146,7 +153,7 @@ type fakeSent struct {
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
-	f := &fakeAPI{t: t, key: testKey, analyses: map[string]*fakeAnalysis{}, byKey: map[string]fakeSent{}, cap: 10, quota: 500, steps: 2,
+	f := &fakeAPI{t: t, key: testKey, analyses: map[string]*fakeAnalysis{}, byKey: map[string]fakeSent{}, cap: 10, quota: 500, steps: 2, version: "1.0.0",
 		batches: map[string]*fakeBatch{}, batchKeys: map[string]fakeSent{}, batchQuota: 5000}
 	// Read before a test moves to a folder of its own.
 	registry, err := os.ReadFile(filepath.Join("testdata", "object-types.json"))
@@ -200,7 +207,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/workflows":
-		leafArea := `,{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf"],"algorithmVersion":"1.0.0"}`
+		leafArea := `,{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf"],"algorithmVersion":"` + f.version + `"}`
 		if f.withoutLeafArea {
 			leafArea = ""
 		}
@@ -242,7 +249,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if analysis.status == "succeeded" {
 			body["result"] = map[string]any{"payloadKind": "object_list", "payloadVersion": 1, "jobId": analysis.id, "processorKey": "leaf_area",
-				"algorithmVersion": "1.0.0", "objectTypesRegistryVersion": 1, "objects": analysis.objects}
+				"algorithmVersion": analysis.version, "objectTypesRegistryVersion": 1, "objects": analysis.objects}
 			body["artifacts"] = map[string]any{}
 		}
 		json.NewEncoder(w).Encode(body)
@@ -311,6 +318,7 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 		status:    "queued",
 		left:      f.steps,
 		createdAt: time.Now().UTC().Format(time.RFC3339),
+		version:   f.version,
 	}
 	f.ending(analysis, data)
 	f.analyses[analysis.id] = analysis
@@ -326,7 +334,7 @@ func (f *fakeAPI) create(w http.ResponseWriter, r *http.Request) {
 // workflow's object.
 func (f *fakeAPI) ending(a *fakeAnalysis, data []byte) {
 	outcomes := f.outcomes
-	if a.workflow != Workflow {
+	if a.workflow != folder.LeafArea {
 		outcomes = f.outcomesOf[a.workflow]
 	}
 	a.ends = "succeeded"
@@ -595,7 +603,7 @@ func (f *fakeAPI) startBatch(w http.ResponseWriter, b *fakeBatch) {
 			}
 			f.next++
 			a := &fakeAnalysis{id: fmt.Sprintf("ana_%026d", f.next), file: item.Metadata.File, workflow: b.workflow, status: "queued", left: f.steps,
-				createdAt: time.Now().UTC().Format(time.RFC3339), batch: b.id}
+				createdAt: time.Now().UTC().Format(time.RFC3339), batch: b.id, version: f.version}
 			f.ending(a, item.data)
 			f.analyses[a.id] = a
 			item.analysis = a

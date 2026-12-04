@@ -19,6 +19,9 @@ import (
 func (r *runner) collect(ctx context.Context, job collect) collected {
 	out := collected{collect: job}
 	result, err := r.client.AnalysisResult(ctx, job.analysis)
+	if err == nil && result.Result != nil {
+		out.version = result.Result.AlgorithmVersion
+	}
 	switch {
 	case api.Missing(err):
 		out.gone = true
@@ -144,6 +147,15 @@ func flat(value json.RawMessage) bool {
 	return true
 }
 
+// stamp gives a photo whose analysis has ended, measured or not by its
+// measurement, the version live in this run, which its result, once
+// read, names itself. A photo not run, refused or failed has none.
+func (r *runner) stamp(entry *folder.Entry) {
+	if (entry.Status == folder.StatusSucceeded || entry.Status == folder.StatusCancelled) && r.opts.Version != "" {
+		entry.AlgorithmVersion = r.opts.Version
+	}
+}
+
 // read records what reading a result got.
 func (r *runner) read(ctx context.Context, c collected) {
 	entry := r.record.Photos[c.rel]
@@ -151,6 +163,10 @@ func (r *runner) read(ctx context.Context, c collected) {
 		return
 	}
 	r.heard(c.err)
+	if c.err == nil && c.version != "" && entry.AlgorithmVersion != c.version {
+		entry.AlgorithmVersion = c.version
+		r.touch()
+	}
 	switch {
 	case c.outcome && c.err != nil && ctx.Err() == nil && !errors.Is(c.err, context.Canceled) && r.tries["outcome "+c.rel] < r.opts.Tries-1:
 		r.tries["outcome "+c.rel]++

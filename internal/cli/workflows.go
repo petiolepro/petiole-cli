@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -71,19 +72,56 @@ func listWorkflows(ctx context.Context, env Env, asJSON bool, ids []string) int 
 	return ExitOK
 }
 
-// usable is the workflow of id among those the key may use. When it is
-// not one of them, that is said on stderr, under name, with those it is.
-func usable(env Env, name string, workflows []api.Workflow, id string) (api.Workflow, bool) {
-	ids := make([]string, 0, len(workflows))
+// usable is the workflow word calls among those the key may use: by its
+// name, as leaf_area or leaf-area, or by its id, leaf_area_v1. An id
+// calls its own workflow, though its name is another's too. When word
+// calls none, or two, that is said on stderr, under name, with those it
+// may.
+func usable(env Env, name string, workflows []api.Workflow, word string) (api.Workflow, bool) {
+	var called []api.Workflow
+	var names []string
 	for _, workflow := range workflows {
-		if workflow.ID == id {
+		if workflow.ID == word {
 			return workflow, true
 		}
-		ids = append(ids, workflow.ID)
+		if folder.Calls(word, workflow.ID) {
+			called = append(called, workflow)
+		}
+		if named := folder.Name(workflow.ID); !slices.Contains(names, named) {
+			names = append(names, named)
+		}
 	}
-	fmt.Fprintf(env.Stderr, "%s: this key may not use %s; it may use %s.\n", name, id, orNothing(ids))
+	switch len(called) {
+	case 1:
+		return called[0], true
+	case 0:
+		fmt.Fprintf(env.Stderr, "%s: this key may not use %s; it may use %s.\n", name, word, orNothing(names))
+	default:
+		ids := make([]string, len(called))
+		for i, workflow := range called {
+			ids[i] = workflow.ID
+		}
+		fmt.Fprintf(env.Stderr, "%s: %s names %s: give one by its id.\n", name, word, strings.Join(ids, " and "))
+	}
 
 	return api.Workflow{}, false
+}
+
+// recordedAs are the workflows recorded at root that word calls, by
+// their name or their id: every one recorded there when word is "". When
+// it calls two, that is said on stderr, under name.
+func recordedAs(env Env, name, root, word string) ([]string, bool) {
+	recorded := folder.Recorded(root)
+	if word == "" {
+		return recorded, true
+	}
+	called := folder.Calling(recorded, word)
+	if len(called) > 1 {
+		fmt.Fprintf(env.Stderr, "%s: %s names %s, each recorded here: give one by its id.\n", name, word, strings.Join(called, " and "))
+		return nil, false
+	}
+
+	return called, true
 }
 
 // workflowNamed says a --workflow given, or none, may name a folder of
@@ -115,7 +153,7 @@ func filled(workflow api.Workflow) api.Workflow {
 // takes, the objects its results hold and the version of its measurement,
 // then its description.
 func printWorkflow(w io.Writer, workflow api.Workflow) {
-	head := workflow.ID
+	head := folder.Name(workflow.ID)
 	if workflow.Name != "" {
 		head += "  " + workflow.Name
 	}
@@ -127,9 +165,11 @@ func printWorkflow(w io.Writer, workflow api.Workflow) {
 	inputs := workflow.Inputs
 	fmt.Fprintf(w, "  %-11s  %s up to %s, %s\n", "Takes", folder.TypeNames(inputs.MimeTypes), folder.Size(inputs.MaxSizeBytes), pad)
 	fmt.Fprintf(w, "  %-11s  %s\n", "Objects", orNothing(workflow.ObjectTypes))
+	measurement := workflow.ID
 	if workflow.AlgorithmVersion != "" {
-		fmt.Fprintf(w, "  %-11s  version %s\n", "Measurement", workflow.AlgorithmVersion)
+		measurement += ", version " + workflow.AlgorithmVersion
 	}
+	fmt.Fprintf(w, "  %-11s  %s\n", "Measurement", measurement)
 	if description := strings.TrimSpace(workflow.Description); description != "" {
 		fmt.Fprintln(w)
 		for _, line := range wrap(description, descriptionWidth) {

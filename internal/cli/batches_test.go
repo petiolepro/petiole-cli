@@ -66,7 +66,7 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 
 	b.measureCode = b.measure(ctx)
 
-	b.expect(ExitAgain, "Sending 300 photos in 1 batch of leaf_area_v1", "started: the platform runs it whether this goes on or not.", "Stopped.")
+	b.expect(ExitAgain, "Sending 300 photos in 1 batch of leaf_area", "started: the platform runs it whether this goes on or not.", "Stopped.")
 	record := b.record()
 	for _, batch := range record.Batches {
 		if batch.Status != "running" {
@@ -139,7 +139,7 @@ func TestMoreThan1000PhotosAreSeveralBatches(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--plain")
 
-	b.expect(ExitOK, "Sending 1001 photos in 2 batches of leaf_area_v1", "ended: 1000 photos: 1000 measured.", "ended: 1 photos: 1 measured.",
+	b.expect(ExitOK, "Sending 1001 photos in 2 batches of leaf_area", "ended: 1000 photos: 1000 measured.", "ended: 1 photos: 1 measured.",
 		"results.csv: 1001 photos measured, 1001 leaves.")
 	if statuses := b.api.batchStatuses(); !slices.Equal(statuses, []string{"ended", "ended"}) {
 		t.Fatalf("batches %v", statuses)
@@ -256,7 +256,7 @@ func TestAnAPIThatCannotSayItHasBatchesIsSentNothing(t *testing.T) {
 
 	b.api.batchesDown = false
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area_v1", "results.csv: 3 photos measured, 3 leaves.")
+	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area", "results.csv: 3 photos measured, 3 leaves.")
 }
 
 // A folder sent with a key of another organisation: this key's API has

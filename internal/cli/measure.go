@@ -20,10 +20,10 @@ import (
 
 const (
 	// Workflow is the workflow petiole measure runs a photo through
-	// unless --workflow names another: the leaf area. A session holds the
-	// workflow it measures with, as the API gave it, so nothing below
-	// prepare names this one.
-	Workflow = folder.LeafArea
+	// unless --workflow names another, by its name: the leaf area,
+	// folder.LeafArea. A session holds the workflow it measures with, as
+	// the API gave it, so nothing below prepare names this one.
+	Workflow = "leaf_area"
 	// DefaultDailyLimit is an organisation's analyses a day on the
 	// platform unless it was raised, and DefaultBatchDailyLimit the
 	// photos its batches may start a day, which are not among them. A key
@@ -81,7 +81,7 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 		return ExitOK
 	}
 	if !s.hasFiles() {
-		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", s.workflow.ID)
+		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", folder.Name(s.workflow.ID))
 		s.lines.done(s, run.Result{}, counts{}, folder.Summary{}, ExitFailed)
 		return ExitFailed
 	}
@@ -124,6 +124,7 @@ func (s *session) plainRun(ctx context.Context) int {
 		code = ExitFailed
 	} else {
 		printTable(env, summary, s.registry)
+		printVersions(env, s.record, s.workflow)
 	}
 	s.lines.done(s, result, t.counts, summary, code)
 
@@ -210,7 +211,7 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	}
 
 	where, _ := filepath.Abs(path)
-	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, s.workflow.ID, folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
+	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
 	if s.check, err = folder.Scan(path, s.takes); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
 		return nil, ExitFailed
@@ -224,7 +225,7 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 			name, s.record.Path(), s.record.Workflow, s.record.API, s.workflow.ID, base)
 		return nil, ExitFailed
 	}
-	s.plan = s.record.Plan(s.check, again)
+	s.plan = s.record.Plan(s.check, again, s.workflow.AlgorithmVersion)
 	if ctx.Err() != nil {
 		fmt.Fprintln(env.Stdout, "Stopped before anything was sent.")
 		return nil, ExitFailed
@@ -269,19 +270,21 @@ func newSession(env Env, client *api.Client, base, workflow string) *session {
 	return s
 }
 
-// choose takes the workflow of id among those the key may use, and, for
-// any but the leaf area, the registry its table's columns are written
-// from. What stops it is said on stderr, under name.
-func (s *session) choose(ctx context.Context, name string, workflows []api.Workflow, id string) bool {
+// choose takes the workflow word calls among those the key may use, by
+// its name or its id, and, for any but the leaf area, the registry its
+// table's columns are written from. What stops it is said on stderr,
+// under name.
+func (s *session) choose(ctx context.Context, name string, workflows []api.Workflow, word string) bool {
 	var found bool
-	if s.workflow, found = usable(s.env, name, workflows, id); !found {
+	if s.workflow, found = usable(s.env, name, workflows, word); !found {
 		return false
 	}
+	s.options.Workflow, s.options.Version = s.workflow.ID, s.workflow.AlgorithmVersion
 	if !folder.ValidWorkflow(s.workflow.ID) {
 		fmt.Fprintf(s.env.Stderr, "%s: the API names a workflow %q, which cannot name a folder of results.\n", name, s.workflow.ID)
 		return false
 	}
-	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
+	s.takes = folder.Takes{Workflow: folder.Name(s.workflow.ID), Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
 	// Any other workflow's table is written from the registry: its
 	// columns are its object types' properties.
 	if s.workflow.ID != folder.LeafArea {
@@ -324,9 +327,9 @@ func (s *session) startWords() string {
 		words := fmt.Sprintf("Sending %d %s", send, plural(send, "photo", "photos"))
 		if s.batches {
 			batches := (send + api.MaxBatchItems - 1) / api.MaxBatchItems
-			words += fmt.Sprintf(" in %d %s of %s", batches, plural(batches, "batch", "batches"), s.workflow.ID)
+			words += fmt.Sprintf(" in %d %s of %s", batches, plural(batches, "batch", "batches"), folder.Name(s.workflow.ID))
 		} else {
-			words += " as analyses of " + s.workflow.ID
+			words += " as analyses of " + folder.Name(s.workflow.ID)
 		}
 		parts = append(parts, words)
 	}
@@ -692,7 +695,8 @@ func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.
 	}
 	row(toSend, plural(toSend, "photo", "photos")+" to send")
 	row(plan.Measured, "measured before")
-	row(plan.NotMeasured, "not measured before, and not sent again: the same photo would end the same way")
+	row(plan.NotMeasured-plan.Earlier, "not measured before, and not sent again: the same photo would end the same way")
+	row(plan.Earlier, "not measured by an earlier version of the measurement, and not sent again: the version live now may measure them")
 	row(following, "still under way from an earlier run: followed, not sent again")
 	row(plan.Stopped, "not run, as a batch stopped before them: --again sends them")
 	row(check.Others, plural(check.Others, "other file, which is no image", "other files, which are no images")+": left alone")

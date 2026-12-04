@@ -72,7 +72,7 @@ func installed(t *testing.T) (dir string) {
 	if out := petiole(t, "", "workflows"); out.code != 0 {
 		t.Fatalf("petiole workflows: exit %d\n%s", out.code, out.stderr)
 	}
-	if out := petiole(t, "", "completion", "--workflows"); out.stdout != "calibration_v1\nleaf_area_v1\n" {
+	if out := petiole(t, "", "completion", "--workflows"); out.stdout != "calibration\nleaf_area\n" {
 		t.Fatalf("petiole completion --workflows:\n%s%s", out.stdout, out.stderr)
 	}
 
@@ -184,16 +184,16 @@ comp petiole completion ''
 	check(t, "bash", out, completions(out, strings.TrimSpace), map[string]string{
 		"petiole me":                      "measure",
 		"petiole ":                        "cancel,completion,help,login,logout,measure,open,status,version,workflows",
-		"petiole --workflow ":             "calibration_v1,leaf_area_v1",
+		"petiole --workflow ":             "calibration,leaf_area",
 		"petiole measure --wo":            "--workflow",
-		"petiole measure --workflow ":     "calibration_v1,leaf_area_v1",
-		"petiole measure --workflow = le": "leaf_area_v1",
+		"petiole measure --workflow ":     "calibration,leaf_area",
+		"petiole measure --workflow = le": "leaf_area",
 		"petiole measure --limit ":        "",
 		"petiole measure --limit 5 ":      "a.jpg,plot two,plot-1",
 		"petiole measure ":                "a.jpg,plot two,plot-1",
 		"petiole status ":                 "plot two,plot-1",
 		"petiole status plot-1 ":          "",
-		"petiole workflows c":             "calibration_v1",
+		"petiole workflows c":             "calibration",
 		"petiole help st":                 "status",
 		"petiole completion ":             "bash,fish,powershell,zsh",
 	})
@@ -251,8 +251,8 @@ done
 	check(t, "zsh", out, completions(out, func(s string) string { return s }), map[string]string{
 		"petiole me":                    "petiole measure ",
 		"petiole measure --dr":          "petiole measure --dry-run ",
-		"petiole measure --workflow le": "petiole measure --workflow leaf_area_v1 ",
-		"petiole measure --workflow=ca": "petiole measure --workflow=calibration_v1 ",
+		"petiole measure --workflow le": "petiole measure --workflow leaf_area ",
+		"petiole measure --workflow=ca": "petiole measure --workflow=calibration ",
 		"petiole status a":              "petiole status a",
 		"petiole open plot-":            "petiole open plot-1/",
 		"petiole completion f":          "petiole completion fish ",
@@ -291,8 +291,8 @@ end
 	out := shell(t, dir, script, ".fish", fish, "--no-config")
 	check(t, "fish", out, completions(out, strings.TrimSpace), map[string]string{
 		"petiole meas":                  "measure",
-		"petiole measure --workflow ":   "calibration_v1,leaf_area_v1",
-		"petiole measure --workflow=le": "--workflow=leaf_area_v1",
+		"petiole measure --workflow ":   "calibration,leaf_area",
+		"petiole measure --workflow=le": "--workflow=leaf_area",
 		"petiole measure --limit ":      "",
 		"petiole measure ":              "a.jpg,plot two/,plot-1/",
 		"petiole status ":               "plot two/,plot-1/",
@@ -354,13 +354,13 @@ foreach ($line in @(` + strings.Join(quoted, ", ") + `)) {
 		check(t, filepath.Base(path), out, completions(out, clean), map[string]string{
 			"petiole me":                    "measure",
 			"petiole measure --wo":          "--workflow",
-			"petiole measure --workflow ":   "calibration_v1,leaf_area_v1",
-			"petiole measure --workflow=le": "--workflow=leaf_area_v1",
+			"petiole measure --workflow ":   "calibration,leaf_area",
+			"petiole measure --workflow=le": "--workflow=leaf_area",
 			"petiole measure --limit ":      "",
 			"petiole measure ":              "a.jpg,plot two,plot-1",
 			"petiole status ":               "plot two,plot-1",
 			"petiole status plot-1 ":        "",
-			"petiole workflows c":           "calibration_v1",
+			"petiole workflows c":           "calibration",
 			"petiole completion p":          "powershell",
 			"petiole help st":               "status",
 		})

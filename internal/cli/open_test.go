@@ -26,7 +26,7 @@ func TestStatusNamesTheFolderAndItsRunsCounts(t *testing.T) {
 
 	// The folder as the command finds it, by the path it is run in.
 	root, _ := folder.FindRoot(".", "")
-	b.expect(ExitOK, "Folder     "+root+"\n           leaf_area_v1: 7 photos sent; 6 measured, 1 not measured",
+	b.expect(ExitOK, "Folder     "+root+"\n           leaf_area: 7 photos sent; 6 measured, 1 not measured",
 		"Batch      "+batch+"  ended  7 photos: 6 measured, 1 not measured  ended ")
 	if strings.Contains(b.stdout.String(), "Sent alone") {
 		t.Fatal("photos sent alone where there are none")
@@ -68,7 +68,7 @@ func TestStatusAndOpenFindTheMeasuredFolderAbove(t *testing.T) {
 	}
 
 	b.measureCode = b.command(context.Background(), "status")
-	b.expect(ExitOK, "Folder     "+root+"\n           leaf_area_v1: 1 photo sent; 1 measured")
+	b.expect(ExitOK, "Folder     "+root+"\n           leaf_area: 1 photo sent; 1 measured")
 
 	b.measureCode = b.command(context.Background(), "open")
 	b.expect(ExitOK, "Opened "+filepath.Join(root, "Petiole")+".")

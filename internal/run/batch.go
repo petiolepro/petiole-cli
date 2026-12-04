@@ -533,6 +533,7 @@ func (r *runner) takeItems(job *batchJob, items []api.BatchItem, batch *folder.B
 			continue
 		}
 		entry.Status, entry.Code = status, item.Code
+		r.stamp(entry)
 		if status == folder.StatusSkipped && item.Code == folder.CodeBatchStopped {
 			entry.Reason = batch.Reason
 		}

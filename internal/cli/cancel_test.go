@@ -56,7 +56,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 	for id := range b.record().Batches {
 		batch = id
 	}
-	b.expect(ExitOK, "Cancelling batch "+batch+" of leaf_area_v1, in "+b.dir+".",
+	b.expect(ExitOK, "Cancelling batch "+batch+" of leaf_area, in "+b.dir+".",
 		"Batch "+batch+": cancelling. Its photos under way end; the rest are not run, at no cost.",
 		"Batch "+batch+" was cancelled: 300 photos: ")
 	measured, notRun := cancelledCounts(t, b.stdout.String())
@@ -90,7 +90,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 	}
 
 	b.measureCode = b.command(context.Background(), "status")
-	b.expect(ExitOK, fmt.Sprintf("leaf_area_v1: 300 photos sent; %d measured, %d failed or not run, for the next run to send", measured, notRun),
+	b.expect(ExitOK, fmt.Sprintf("leaf_area: 300 photos sent; %d measured, %d failed or not run, for the next run to send", measured, notRun),
 		fmt.Sprintf("Batch      %s  cancelled  300 photos: %d measured, %d not run", batch, measured, notRun))
 
 	// Cancelled again, nothing is: a cancel can be repeated.
@@ -98,7 +98,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 	b.expect(ExitOK, "Nothing to cancel: every batch of "+b.dir+" has ended.")
 
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, fmt.Sprintf("Sending %d photos in 1 batch of leaf_area_v1", notRun), "results.csv: 300 photos measured, 300 leaves.")
+	b.expect(ExitOK, fmt.Sprintf("Sending %d photos in 1 batch of leaf_area", notRun), "results.csv: 300 photos measured, 300 leaves.")
 	for file, made := range b.api.madeFor() {
 		if made != 1 {
 			t.Errorf("%s was made %d analyses of", file, made)
@@ -141,7 +141,7 @@ func TestABatchNotStartedIsCancelledAtOnce(t *testing.T) {
 	}
 	b.api.do(func(f *fakeAPI) { f.batchQuota = 5000 })
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area_v1", "3 photos measured")
+	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area", "3 photos measured")
 	if len(b.api.batches) != 2 {
 		t.Errorf("%d batches were made", len(b.api.batches))
 	}

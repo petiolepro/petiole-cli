@@ -140,7 +140,7 @@ func TestLoginChecksTheKeyKeepsItAndNeverShowsIt(t *testing.T) {
 		t.Fatalf("kept %q after %d calls", f.kept(), f.calls)
 	}
 	out := f.stdout.String()
-	for _, want := range []string{"Signed in with ptl_live_…Q7hc, kept in the system's credential store.", "This key may use 2 workflows:", "  leaf_area_v1", "  calibration_v1", KeysPage} {
+	for _, want := range []string{"Signed in with ptl_live_…Q7hc, kept in the system's credential store.", "This key may use 2 workflows:", "  leaf_area", "  calibration", KeysPage} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -237,7 +237,7 @@ func TestStatusNamesTheKeyAndWhatItMayUse(t *testing.T) {
 	}
 
 	out := f.stdout.String()
-	for _, want := range []string{"Key        ptl_live_…Q7hc, kept in the system's credential store", "API        " + f.server.URL, "Workflows  leaf_area_v1    Leaf area", "           calibration_v1  Calibration"} {
+	for _, want := range []string{"Key        ptl_live_…Q7hc, kept in the system's credential store", "API        " + f.server.URL, "Workflows  leaf_area    Leaf area", "           calibration  Calibration"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

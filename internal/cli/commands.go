@@ -53,8 +53,8 @@ const (
 	completeShells
 )
 
-// flagWorkflow is the flag that names a workflow, whose value a shell
-// completes with the ids of those the key may use.
+// flagWorkflow is the flag that names a workflow, by its name or its id,
+// whose value a shell completes with the names of those the key may use.
 const flagWorkflow = "workflow"
 
 // runner runs a command with its arguments, its flags parsed.
@@ -175,7 +175,7 @@ func Commands() []Command {
 			},
 			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
-				workflow := set.String(flagWorkflow, "", "cancel the batches of workflow `id` alone, and not every workflow's")
+				workflow := set.String(flagWorkflow, "", "cancel the batches of workflow `name` alone, and not every workflow's")
 				return func(ctx context.Context, env Env, args []string) int { return cancelBatches(ctx, env, *workflow, args) }
 			},
 		},
@@ -187,7 +187,7 @@ func Commands() []Command {
 			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
 				asJSON := set.Bool("json", false, "print JSON, for a script")
-				workflow := set.String(flagWorkflow, "", "say where this folder's runs of workflow `id` stand, and not every workflow's")
+				workflow := set.String(flagWorkflow, "", "say where this folder's runs of workflow `name` stand, and not every workflow's")
 				return func(ctx context.Context, env Env, args []string) int {
 					return status(ctx, env, *asJSON, *workflow, args)
 				}
@@ -215,7 +215,7 @@ func Commands() []Command {
 			Summary:  "open this folder's results",
 			complete: completeFolders,
 			define: func(set *flag.FlagSet) runner {
-				workflow := set.String(flagWorkflow, "", "open the results of workflow `id` alone, in "+folder.Out+"/<id>, or "+folder.Out+" for "+Workflow)
+				workflow := set.String(flagWorkflow, "", "open the results of workflow `name` alone, in "+folder.Out+"/<id>, or "+folder.Out+" for "+Workflow)
 				return func(_ context.Context, env Env, args []string) int { return open(env, *workflow, args) }
 			},
 		},
@@ -236,7 +236,7 @@ func Commands() []Command {
 			},
 			complete: completeShells,
 			define: func(set *flag.FlagSet) runner {
-				ids := set.Bool("workflows", false, "print the ids of the workflows this computer last saw the key may use, a line each, which the scripts complete --workflow with; no shell is then named")
+				ids := set.Bool("workflows", false, "print the names of the workflows this computer last saw the key may use, a line each, which the scripts complete --workflow with; no shell is then named")
 				return func(_ context.Context, env Env, args []string) int { return runCompletion(env, *ids, args) }
 			},
 		},
@@ -268,7 +268,7 @@ func Commands() []Command {
 // workflowFlag declares --workflow, the workflow the photos are run
 // through: the leaf area unless it is given.
 func workflowFlag(set *flag.FlagSet) *string {
-	return set.String(flagWorkflow, Workflow, "run the photos through workflow `id`, one this key may use: petiole workflows lists them")
+	return set.String(flagWorkflow, Workflow, "run the photos through workflow `name`, one this key may use, or its id: petiole workflows lists them")
 }
 
 // find is the command of a name or an alias; "" is petiole alone.

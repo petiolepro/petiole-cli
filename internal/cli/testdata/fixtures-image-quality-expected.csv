@@ -1,7 +1,7 @@
-file,object,sharpness,mean_luminance,clipped_shadows,clipped_highlights,megapixels,long_side_px,plant_fraction,pad,verdict,reasons,status,reason,analysis
-IMG_0006.heic,,,,,,,,,,,,not_measured,image_type_not_allowed: HEIC; image_quality_v1 takes JPEG and PNG,
-plot 1/IMG_0001.jpg,photo,812.4,0.46,0.002,0.01,12.2,4032,0.31,found,measurable,,measured,,ANALYSIS
-plot 1/IMG_0002.jpg,photo,655,0.51,0.002,0.01,12.2,4032,0.22,found,measurable,,measured,,ANALYSIS
-plot 2/IMG_0003.png,photo,41.7,0.44,0.002,0.01,12.2,4032,0.28,found,retake,blurred,measured,,ANALYSIS
-plot 2/IMG_0004.jpg,photo,730.1,0.49,0.002,0.01,12.2,4032,0.3,missing,retake,pad_missing,measured,,ANALYSIS
-plot 2/IMG_0005.jpg,photo,702.9,0.12,0.002,0.01,12.2,4032,0.004,found,retake,too_dark;no_plant,measured,,ANALYSIS
+file,object,sharpness,mean_luminance,clipped_shadows,clipped_highlights,megapixels,long_side_px,plant_fraction,pad,verdict,reasons,status,reason,analysis,algorithm
+IMG_0006.heic,,,,,,,,,,,,not_measured,image_type_not_allowed: HEIC; image_quality takes JPEG and PNG,,
+plot 1/IMG_0001.jpg,photo,812.4,0.46,0.002,0.01,12.2,4032,0.31,found,measurable,,measured,,ANALYSIS,1.0.0
+plot 1/IMG_0002.jpg,photo,655,0.51,0.002,0.01,12.2,4032,0.22,found,measurable,,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0003.png,photo,41.7,0.44,0.002,0.01,12.2,4032,0.28,found,retake,blurred,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0004.jpg,photo,730.1,0.49,0.002,0.01,12.2,4032,0.3,missing,retake,pad_missing,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0005.jpg,photo,702.9,0.12,0.002,0.01,12.2,4032,0.004,found,retake,too_dark;no_plant,measured,,ANALYSIS,1.0.0

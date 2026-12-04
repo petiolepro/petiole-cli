@@ -8,8 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
+	"strings"
 )
 
 // RecordName is the record of what was sent, in a workflow's folder of
@@ -28,6 +28,39 @@ var workflowID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 // ValidWorkflow says id may name a workflow's folder of results.
 func ValidWorkflow(id string) bool {
 	return workflowID.MatchString(id) && id != MarkedDir
+}
+
+// version is the version at the end of a workflow's id: leaf_area_v1's
+// _v1.
+var version = regexp.MustCompile(`_v[0-9]+$`)
+
+// Name is a workflow's name, which the API calls it by: its id without
+// its version, leaf_area for leaf_area_v1, as the API names one.
+func Name(id string) string {
+	return version.ReplaceAllString(id, "")
+}
+
+// Calls says word calls the workflow of id: its id, or its name, a
+// hyphen read as an underscore, so leaf-area calls leaf_area_v1.
+func Calls(word, id string) bool {
+	if word == id {
+		return true
+	}
+	word = strings.ReplaceAll(word, "-", "_")
+
+	return word == id || word == Name(id)
+}
+
+// Calling are those of ids that word calls.
+func Calling(ids []string, word string) []string {
+	var called []string
+	for _, id := range ids {
+		if Calls(word, id) {
+			called = append(called, id)
+		}
+	}
+
+	return called
 }
 
 // OutOf is the folder of a workflow's results inside the folder of
@@ -127,6 +160,11 @@ type Entry struct {
 	// until the result is read, empty when it held none. The leaf area's
 	// record keeps these.
 	Leaves *[]Leaf `json:"leaves,omitempty"`
+	// AlgorithmVersion is the version of the measurement that measured
+	// the photo, as its result names it; for a photo the measurement
+	// ended without measuring, the version live when the run recorded
+	// that. Empty in a record of an earlier petiole.
+	AlgorithmVersion string `json:"algorithmVersion,omitempty"`
 	// Objects are a measured photo's objects, in its result's order; nil
 	// until the result is read, empty when it held none. The record of
 	// any other workflow keeps these.
@@ -279,15 +317,16 @@ func isFile(path string) bool {
 }
 
 // FindRoot is the measured folder dir is in: dir itself, or the nearest
-// folder above it with a record of the workflow, or of any when it is
-// "", as a folder inside a measured one is part of it.
+// folder above it with a record of the workflow, by its id or its name,
+// or of any when it is "", as a folder inside a measured one is part of
+// it.
 func FindRoot(dir, workflow string) (string, bool) {
 	at, err := filepath.Abs(dir)
 	if err != nil {
 		return "", false
 	}
 	for {
-		if recorded := Recorded(at); len(recorded) > 0 && (workflow == "" || slices.Contains(recorded, workflow)) {
+		if recorded := Recorded(at); len(recorded) > 0 && (workflow == "" || len(Calling(recorded, workflow)) > 0) {
 			return at, true
 		}
 		parent := filepath.Dir(at)

@@ -113,12 +113,12 @@ func TestTheTableHasARowForEveryPhotoAndWhy(t *testing.T) {
 	record, _ := LoadRecord(root, LeafArea)
 	two := []Leaf{{Leaf: 2, AreaCM2: float(5.5)}, {Leaf: 1, AreaCM2: float(10), PerimeterCM: float(12), ScalePxPerCM: float(20.25), Confidence: float(0.9)}}
 	record.Photos = map[string]*Entry{
-		"measured.jpg": {Analysis: "ana_1", Status: StatusSucceeded, Leaves: &two, Marked: "marked/measured.jpg"},
+		"measured.jpg": {Analysis: "ana_1", Status: StatusSucceeded, Leaves: &two, Marked: "marked/measured.jpg", AlgorithmVersion: "1.1.0"},
 		"running.jpg":  {Analysis: "ana_2", Status: "queued"},
 		"failed.jpg":   {Analysis: "ana_3", Status: StatusFailed, Code: "model_unavailable", Reason: "The model did not answer."},
 		"refused.jpg":  {Status: StatusRefused, Code: "image_type_not_allowed", Reason: "The image is of no type the API knows."},
 		"unread.jpg":   {Analysis: "ana_4", Status: StatusSucceeded},
-		"gone.jpg":     {Analysis: "ana_5", Status: StatusSucceeded, ResultGone: true},
+		"gone.jpg":     {Analysis: "ana_5", Status: StatusSucceeded, ResultGone: true, AlgorithmVersion: "1.0.0"},
 	}
 
 	summary, err := WriteTable(check, record, []Left{{Rel: "held.jpg", Code: "daily_limit", Reason: "waits for the next day"}}, nil)
@@ -127,17 +127,17 @@ func TestTheTableHasARowForEveryPhotoAndWhy(t *testing.T) {
 	}
 
 	data, _ := os.ReadFile(filepath.Join(root, "Petiole", "results.csv"))
-	want := `file,leaf,area_cm2,perimeter_cm,scale_px_per_cm,confidence,status,reason,analysis
-failed.jpg,,,,,,not_measured,"failed: model_unavailable, The model did not answer.; the next run sends it again",ana_3
-gone.jpg,,,,,,not_measured,result_gone: the result is no longer kept: the API keeps one 30 days,ana_5
-held.jpg,,,,,,not_measured,daily_limit: waits for the next day,
-measured.jpg,1,10,12,20.25,0.9,measured,,ana_1
-measured.jpg,2,5.5,,,,measured,,ana_1
-never.jpg,,,,,,not_measured,not_sent: not sent yet: run petiole measure again,
-refused.jpg,,,,,,not_measured,image_type_not_allowed: The image is of no type the API knows.,
-running.jpg,,,,,,not_measured,still_running: still running when the run stopped: run petiole measure again,ana_2
-unread.jpg,,,,,,not_measured,"result_not_read: measured, and the result is still to be read: run petiole measure again",ana_4
-z.heic,,,,,,not_measured,image_type_not_allowed: HEIC,
+	want := `file,leaf,area_cm2,perimeter_cm,scale_px_per_cm,confidence,status,reason,analysis,algorithm
+failed.jpg,,,,,,not_measured,"failed: model_unavailable, The model did not answer.; the next run sends it again",ana_3,
+gone.jpg,,,,,,not_measured,result_gone: the result is no longer kept: the API keeps one 30 days,ana_5,1.0.0
+held.jpg,,,,,,not_measured,daily_limit: waits for the next day,,
+measured.jpg,1,10,12,20.25,0.9,measured,,ana_1,1.1.0
+measured.jpg,2,5.5,,,,measured,,ana_1,1.1.0
+never.jpg,,,,,,not_measured,not_sent: not sent yet: run petiole measure again,,
+refused.jpg,,,,,,not_measured,image_type_not_allowed: The image is of no type the API knows.,,
+running.jpg,,,,,,not_measured,still_running: still running when the run stopped: run petiole measure again,ana_2,
+unread.jpg,,,,,,not_measured,"result_not_read: measured, and the result is still to be read: run petiole measure again",ana_4,
+z.heic,,,,,,not_measured,image_type_not_allowed: HEIC,,
 `
 	if string(data) != want {
 		t.Errorf("table:\n%s", data)
@@ -164,12 +164,12 @@ func TestAnotherWorkflowsTableIsARowAnObject(t *testing.T) {
 	pad := Object{Type: "calibration_pad", Properties: map[string]json.RawMessage{"markers_found": raw("4"), "marker_ids": raw("[0,1,2,3]"), "verdict": raw(`"calibrated"`), "reasons": raw("[]")}}
 	good, retake, both, none := []Object{photo("measurable", "[]")}, []Object{photo("retake", `["blurred","pad_missing"]`)}, []Object{photo("measurable", "[]"), pad}, []Object{}
 	record.Photos = map[string]*Entry{
-		"good.jpg":      {Analysis: "ana_1", Status: StatusSucceeded, Objects: &good},
+		"good.jpg":      {Analysis: "ana_1", Status: StatusSucceeded, Objects: &good, AlgorithmVersion: "1.2.0"},
 		"retake.jpg":    {Analysis: "ana_2", Status: StatusSucceeded, Objects: &retake},
 		"both.jpg":      {Analysis: "ana_3", Status: StatusSucceeded, Objects: &both},
 		"empty.jpg":     {Analysis: "ana_4", Status: StatusSucceeded, Objects: &none},
 		"unread.jpg":    {Analysis: "ana_5", Status: StatusSucceeded},
-		"cancelled.jpg": {Analysis: "ana_6", Status: StatusCancelled, Code: "image_unreadable", Reason: "The image could not be read."},
+		"cancelled.jpg": {Analysis: "ana_6", Status: StatusCancelled, Code: "image_unreadable", Reason: "The image could not be read.", AlgorithmVersion: "1.2.0"},
 	}
 
 	summary, err := WriteTable(check, record, nil, []string{"sharpness", "megapixels", "pad", "verdict", "reasons", "markers_found", "marker_ids"})
@@ -181,15 +181,15 @@ func TestAnotherWorkflowsTableIsARowAnObject(t *testing.T) {
 		t.Fatalf("the table is at %s", summary.Path)
 	}
 	data, _ := os.ReadFile(summary.Path)
-	want := `file,object,sharpness,megapixels,pad,verdict,reasons,markers_found,marker_ids,status,reason,analysis
-both.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_3
-both.jpg,calibration_pad,,,,calibrated,,4,0;1;2;3,measured,,ana_3
-cancelled.jpg,,,,,,,,,not_measured,image_unreadable: The image could not be read.,ana_6
-empty.jpg,,,,,,,,,not_measured,no_object: the analysis found nothing,ana_4
-good.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_1
-retake.jpg,photo,812.5,10,found,retake,blurred;pad_missing,,,measured,,ana_2
-unread.jpg,,,,,,,,,not_measured,"result_not_read: measured, and the result is still to be read: run petiole measure again",ana_5
-z.heic,,,,,,,,,not_measured,image_type_not_allowed: HEIC,
+	want := `file,object,sharpness,megapixels,pad,verdict,reasons,markers_found,marker_ids,status,reason,analysis,algorithm
+both.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_3,
+both.jpg,calibration_pad,,,,calibrated,,4,0;1;2;3,measured,,ana_3,
+cancelled.jpg,,,,,,,,,not_measured,image_unreadable: The image could not be read.,ana_6,1.2.0
+empty.jpg,,,,,,,,,not_measured,no_object: the analysis found nothing,ana_4,
+good.jpg,photo,812.5,10,found,measurable,,,,measured,,ana_1,1.2.0
+retake.jpg,photo,812.5,10,found,retake,blurred;pad_missing,,,measured,,ana_2,
+unread.jpg,,,,,,,,,not_measured,"result_not_read: measured, and the result is still to be read: run petiole measure again",ana_5,
+z.heic,,,,,,,,,not_measured,image_type_not_allowed: HEIC,,
 `
 	if string(data) != want {
 		t.Errorf("table:\n%s", data)

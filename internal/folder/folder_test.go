@@ -166,7 +166,7 @@ func TestThePlanSendsTheNewTheChangedAndTheFailed(t *testing.T) {
 		"half-sent.jpg": {SHA256: digest("half-sent"), Attempt: 1},
 	}
 
-	plan := record.Plan(check, false)
+	plan := record.Plan(check, false, "")
 
 	sends := map[string]Send{}
 	for _, send := range plan.Send {
@@ -196,14 +196,14 @@ func TestThePlanTrustsTheRecordedDigestOfAnUnchangedFile(t *testing.T) {
 	record, _ := LoadRecord(root, LeafArea)
 	record.Photos["a.jpg"] = &Entry{SHA256: "recorded", Bytes: 4, ModTime: when.Format(time.RFC3339Nano), Attempt: 1, Status: StatusSucceeded}
 
-	if plan := record.Plan(check, false); plan.Measured != 1 || len(plan.Send) != 0 {
+	if plan := record.Plan(check, false, ""); plan.Measured != 1 || len(plan.Send) != 0 {
 		t.Fatalf("an unchanged file was read again: %+v", plan)
 	}
 
 	later := when.Add(time.Minute)
 	os.Chtimes(path, later, later)
 	check, _ = Scan(root, takes)
-	if plan := record.Plan(check, false); len(plan.Send) != 1 || !plan.Send[0].Again {
+	if plan := record.Plan(check, false, ""); len(plan.Send) != 1 || !plan.Send[0].Again {
 		t.Fatalf("a file touched since was not read again: %+v", plan)
 	}
 }
@@ -239,6 +239,11 @@ func TestEachWorkflowHasARecordOfItsOwn(t *testing.T) {
 	}
 	if found, ok := FindRoot(inside, ""); !ok || found != root {
 		t.Fatalf("FindRoot = %s, %v", found, ok)
+	}
+	for _, word := range []string{"image_quality_v1", "image_quality", "image-quality"} {
+		if found, ok := FindRoot(inside, word); !ok || found != root {
+			t.Fatalf("FindRoot(%q) = %s, %v", word, found, ok)
+		}
 	}
 	if _, ok := FindRoot(inside, LeafArea); ok {
 		t.Fatal("a folder with no record of the leaf area was found measured by it")
@@ -279,5 +284,33 @@ func TestTheRecordIsSavedWhileItIsReadElsewhere(t *testing.T) {
 	again, _ := LoadRecord(root, LeafArea)
 	if again.API != "https://api.example" {
 		t.Fatalf("the record saved is %+v", again)
+	}
+}
+
+// A workflow's name is its id without its version, as the API names one;
+// a word calls a workflow by its id, or by its name, a hyphen read as an
+// underscore.
+func TestAWorkflowIsCalledByItsIDOrItsName(t *testing.T) {
+	for id, want := range map[string]string{"leaf_area_v1": "leaf_area", "leaf_area_v12": "leaf_area", "photo_check": "photo_check", "v1": "v1", "leaf_area_v1_beta": "leaf_area_v1_beta"} {
+		if got := Name(id); got != want {
+			t.Errorf("Name(%q) = %q, not %q", id, got, want)
+		}
+	}
+	for _, word := range []string{"leaf_area_v1", "leaf_area", "leaf-area", "leaf-area-v1"} {
+		if !Calls(word, "leaf_area_v1") {
+			t.Errorf("%q does not call leaf_area_v1", word)
+		}
+	}
+	for _, word := range []string{"leaf", "area", "leaf_area_v2", "Leaf_area", ""} {
+		if Calls(word, "leaf_area_v1") {
+			t.Errorf("%q calls leaf_area_v1", word)
+		}
+	}
+	ids := []string{"calibration_v1", "leaf_area_v1", "leaf_area_v2"}
+	if got := Calling(ids, "leaf-area"); !slices.Equal(got, []string{"leaf_area_v1", "leaf_area_v2"}) {
+		t.Errorf("Calling(leaf-area) = %q", got)
+	}
+	if got := Calling(ids, "leaf_area_v2"); !slices.Equal(got, []string{"leaf_area_v2"}) {
+		t.Errorf("Calling(leaf_area_v2) = %q", got)
 	}
 }

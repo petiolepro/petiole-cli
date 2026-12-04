@@ -27,7 +27,7 @@ const frameEvery = 150 * time.Millisecond
 // starts at once and leaves at the end. Either way it says the run in
 // plain lines once the terminal is given back.
 func live(ctx context.Context, env Env, s *session, interactive bool) int {
-	model := tui.NewModel(s.workflow.ID, s.check.Root, s.checkSummary(), s.rels())
+	model := tui.NewModel(folder.Name(s.workflow.ID), s.check.Root, s.checkSummary(), s.rels())
 	model.Color = env.Getenv(EnvNoColor) == ""
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
@@ -169,6 +169,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	}
 	printTable(env, summary, s.registry)
+	printVersions(env, s.record, s.workflow)
 
 	return code
 }

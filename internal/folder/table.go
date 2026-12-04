@@ -35,6 +35,7 @@ var Columns = []Column{
 	{Name: "status", Values: []string{statusMeasured, statusNotMeasured}, About: "whether the row is a leaf measured or a photo not measured"},
 	{Name: "reason", About: "on the row of a photo not measured, why: a code, then a colon and its words"},
 	{Name: "analysis", About: "the id of the analysis that measured the photo; empty when none was made"},
+	{Name: "algorithm", About: "the version of the workflow's measurement that measured the photo, or ended it without measuring it, as the API names it (algorithmVersion); empty where the record does not say, as for a photo measured by petiole 0.7.0 or earlier"},
 }
 
 // ObjectColumns are the columns of the table of any other workflow than
@@ -51,6 +52,7 @@ var ObjectColumns = struct{ Head, Tail []Column }{
 		{Name: "status", Values: []string{statusMeasured, statusNotMeasured}, About: "whether the row is an object measured or a photo not measured"},
 		{Name: "reason", About: "on the row of a photo not measured, why: a code, then a colon and its words"},
 		{Name: "analysis", About: "the id of the analysis that measured the photo; empty when none was made"},
+		{Name: "algorithm", About: "the version of the workflow's measurement that measured the photo, or ended it without measuring it, as the API names it (algorithmVersion); empty where the record does not say, as for a photo measured by petiole 0.7.0 or earlier"},
 	},
 }
 
@@ -134,7 +136,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 		fields []string
 	}
 	var rows []row
-	notMeasured := func(file, code, reason, analysis string) {
+	notMeasured := func(file, code, reason, analysis, algorithm string) {
 		summary.NotMeasured++
 		summary.Why[code]++
 		text := code
@@ -143,7 +145,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 		}
 		fields := make([]string, len(header))
 		fields[0] = file
-		copy(fields[len(fields)-3:], []string{statusNotMeasured, text, analysis})
+		copy(fields[len(fields)-4:], []string{statusNotMeasured, text, analysis, algorithm})
 		rows = append(rows, row{file: file, fields: fields})
 	}
 	// measured writes the rows of a photo whose result was read, and
@@ -157,7 +159,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 				summary.Leaves++
 				rows = append(rows, row{file: rel, at: leaf.Leaf, fields: []string{
 					rel, strconv.Itoa(leaf.Leaf), number(leaf.AreaCM2), number(leaf.PerimeterCM),
-					number(leaf.ScalePxPerCM), number(leaf.Confidence), statusMeasured, "", entry.Analysis,
+					number(leaf.ScalePxPerCM), number(leaf.Confidence), statusMeasured, "", entry.Analysis, entry.AlgorithmVersion,
 				}})
 			}
 			return len(*entry.Leaves) > 0
@@ -177,7 +179,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			for _, name := range columns {
 				fields = append(fields, Cell(object.Properties[name]))
 			}
-			rows = append(rows, row{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis)})
+			rows = append(rows, row{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis, entry.AlgorithmVersion)})
 		}
 		return len(*entry.Objects) > 0
 	}
@@ -186,9 +188,9 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 		entry := record.Photos[photo.Rel]
 		if entry == nil || (!entry.Ended() && !entry.Running()) {
 			if left, ok := why[photo.Rel]; ok {
-				notMeasured(photo.Rel, left.Code, left.Reason, "")
+				notMeasured(photo.Rel, left.Code, left.Reason, "", "")
 			} else {
-				notMeasured(photo.Rel, CodeNotSent, "not sent yet: run petiole measure again", "")
+				notMeasured(photo.Rel, CodeNotSent, "not sent yet: run petiole measure again", "", "")
 			}
 			continue
 		}
@@ -196,9 +198,9 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 		case StatusSucceeded:
 			switch {
 			case !entry.HasResult() && entry.ResultGone:
-				notMeasured(photo.Rel, CodeResultGone, "the result is no longer kept: the API keeps one 30 days", entry.Analysis)
+				notMeasured(photo.Rel, CodeResultGone, "the result is no longer kept: the API keeps one 30 days", entry.Analysis, entry.AlgorithmVersion)
 			case !entry.HasResult():
-				notMeasured(photo.Rel, CodeResultUnread, "measured, and the result is still to be read: run petiole measure again", entry.Analysis)
+				notMeasured(photo.Rel, CodeResultUnread, "measured, and the result is still to be read: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
 			default:
 				found := measured(photo.Rel, entry)
 				switch {
@@ -208,13 +210,13 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 						summary.Marked++
 					}
 				case record.KeepsLeaves():
-					notMeasured(photo.Rel, CodeNoLeaf, "the analysis found no leaf", entry.Analysis)
+					notMeasured(photo.Rel, CodeNoLeaf, "the analysis found no leaf", entry.Analysis, entry.AlgorithmVersion)
 				default:
-					notMeasured(photo.Rel, CodeNoObject, "the analysis found nothing", entry.Analysis)
+					notMeasured(photo.Rel, CodeNoObject, "the analysis found nothing", entry.Analysis, entry.AlgorithmVersion)
 				}
 			}
 		case StatusCancelled, StatusRefused:
-			notMeasured(photo.Rel, orCode(entry.Code, entry.Status), entry.Reason, entry.Analysis)
+			notMeasured(photo.Rel, orCode(entry.Code, entry.Status), entry.Reason, entry.Analysis, entry.AlgorithmVersion)
 		case StatusSkipped:
 			reason := "the photo was not run, and cost nothing; the next run sends it again"
 			switch entry.Code {
@@ -229,21 +231,21 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			case CodeBatchCancelled:
 				reason = "the batch was cancelled; the next run sends it again"
 			}
-			notMeasured(photo.Rel, orCode(entry.Code, StatusSkipped), reason, entry.Analysis)
+			notMeasured(photo.Rel, orCode(entry.Code, StatusSkipped), reason, entry.Analysis, entry.AlgorithmVersion)
 		case StatusUploading, StatusUploaded:
-			notMeasured(photo.Rel, CodeNotStarted, "put in a batch that has not started: run petiole measure again", entry.Analysis)
+			notMeasured(photo.Rel, CodeNotStarted, "put in a batch that has not started: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
 		case StatusFailed:
 			reason := entry.Reason
 			if entry.Code != "" {
 				reason = entry.Code + ", " + reason
 			}
-			notMeasured(photo.Rel, CodeFailed, reason+"; the next run sends it again", entry.Analysis)
+			notMeasured(photo.Rel, CodeFailed, reason+"; the next run sends it again", entry.Analysis, entry.AlgorithmVersion)
 		default:
-			notMeasured(photo.Rel, CodeRunning, "still running when the run stopped: run petiole measure again", entry.Analysis)
+			notMeasured(photo.Rel, CodeRunning, "still running when the run stopped: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
 		}
 	}
 	for _, left := range check.Left {
-		notMeasured(left.Rel, left.Code, left.Reason, "")
+		notMeasured(left.Rel, left.Code, left.Reason, "", "")
 	}
 
 	sort.SliceStable(rows, func(i, j int) bool {

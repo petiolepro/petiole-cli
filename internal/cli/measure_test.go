@@ -153,9 +153,9 @@ func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
 			for i := range 100 {
 				b.photo(fmt.Sprintf("plot %d/IMG_%04d.jpg", i%4+1, i), "")
 			}
-			sending := "Sending 100 photos in 1 batch of leaf_area_v1; the platform runs them, 10 at a time, whether this goes on or not."
+			sending := "Sending 100 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not."
 			if alone {
-				sending = "Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time."
+				sending = "Sending 100 photos as analyses of leaf_area, up to 8 at a time."
 			}
 
 			b.measureCode = b.measure(context.Background())
@@ -168,7 +168,7 @@ func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
 				t.Fatalf("%d analyses ran at once", b.api.maxRunning)
 			}
 			record := b.record()
-			if len(record.Photos) != 100 || record.Photos["plot 1/IMG_0000.jpg"].Status != folder.StatusSucceeded || record.API != b.api.server.URL || record.Workflow != Workflow {
+			if len(record.Photos) != 100 || record.Photos["plot 1/IMG_0000.jpg"].Status != folder.StatusSucceeded || record.API != b.api.server.URL || record.Workflow != folder.LeafArea {
 				t.Fatalf("the record holds %d photos: %+v", len(record.Photos), record.Photos["plot 1/IMG_0000.jpg"])
 			}
 
@@ -217,14 +217,14 @@ func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
 		"which takes JPEG and PNG up to 1 MB.",
 		"2  photos to send",
 		"5  not sent:",
-		"IMG_0001.HEIC  HEIC; leaf_area_v1 takes JPEG and PNG",
-		"scan.tif       TIFF; leaf_area_v1 takes JPEG and PNG",
-		"big.jpg        2 MB; leaf_area_v1 takes up to 1 MB",
-		"notes.jpg      its content is no image the API knows, whatever its name; leaf_area_v1 takes JPEG and PNG",
+		"IMG_0001.HEIC  HEIC; leaf_area takes JPEG and PNG",
+		"scan.tif       TIFF; leaf_area takes JPEG and PNG",
+		"big.jpg        2 MB; leaf_area takes up to 1 MB",
+		"notes.jpg      its content is no image the API knows, whatever its name; leaf_area takes JPEG and PNG",
 		"empty.png      empty",
 		"2  other files, which are no images: left alone",
 		"Today, UTC, this key has made 0 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 5,000 are left.",
-		"Nothing was sent (--dry-run). A run would send 2 photos in 1 batch of leaf_area_v1.",
+		"Nothing was sent (--dry-run). A run would send 2 photos in 1 batch of leaf_area.",
 	)
 	if b.api.posts != 0 {
 		t.Fatalf("a dry run sent %d photos", b.api.posts)
@@ -371,7 +371,7 @@ func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitOK, "4  photos to send", "8  still under way from an earlier run: followed, not sent again",
-		"Sending 4 photos as analyses of leaf_area_v1, and following 8 analyses of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
+		"Sending 4 photos as analyses of leaf_area, and following 8 analyses of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
 	for file, count := range b.api.madeFor() {
 		if count != 1 {
 			t.Errorf("%s was made %d analyses of", file, count)
@@ -474,7 +474,7 @@ func TestMeasureSaysWhatIsWrongBeforeSendingAnything(t *testing.T) {
 		b := newBench(t)
 		b.api.do(func(f *fakeAPI) { f.withoutLeafArea = true })
 		b.measureCode = b.measure(context.Background(), b.dir)
-		b.expect(ExitFailed, "this key may not use leaf_area_v1; it may use calibration_v1, image_quality_v1.")
+		b.expect(ExitFailed, "this key may not use leaf_area; it may use calibration, image_quality.")
 	})
 	t.Run("flags after the folder", func(t *testing.T) {
 		b := newBench(t)

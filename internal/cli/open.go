@@ -31,7 +31,11 @@ func open(env Env, workflow string, paths []string) int {
 	}
 	results := filepath.Join(root, folder.Out)
 	if workflow != "" {
-		results = folder.ResultsDir(root, workflow)
+		ids, ok := recordedAs(env, "petiole open", root, workflow)
+		if !ok {
+			return ExitFailed
+		}
+		results = folder.ResultsDir(root, ids[0])
 	}
 	if env.Open == nil {
 		fmt.Fprintln(env.Stdout, results)

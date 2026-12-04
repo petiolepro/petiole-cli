@@ -148,7 +148,7 @@ func status(ctx context.Context, env Env, asJSON bool, workflow string, paths []
 		if i == 0 {
 			label = "Workflows"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\n", label, workflow.ID, workflow.Name)
+		fmt.Fprintf(table, "%s\t%s\t%s\n", label, folder.Name(workflow.ID), workflow.Name)
 	}
 	printFolders(table, folders)
 	table.Flush()
@@ -195,9 +195,12 @@ func folderStatus(ctx context.Context, client *api.Client, dir, workflow string)
 	if !found {
 		return nil, nil
 	}
-	workflows := folder.Recorded(root)
-	if workflow != "" {
-		workflows = []string{workflow}
+	workflows := folder.Calling(folder.Recorded(root), workflow)
+	switch {
+	case workflow == "":
+		workflows = folder.Recorded(root)
+	case len(workflows) > 1:
+		return nil, fmt.Errorf("%s names %s, each recorded here: give one by its id", workflow, strings.Join(workflows, " and "))
 	}
 	var folders []statusFolder
 	for _, id := range workflows {
@@ -264,7 +267,7 @@ func printFolders(table *tabwriter.Writer, folders []statusFolder) {
 }
 
 func printFolder(table *tabwriter.Writer, where statusFolder) {
-	fmt.Fprintf(table, "\t%s: %s\n", where.Workflow, photoWords(where.Photos))
+	fmt.Fprintf(table, "\t%s: %s\n", folder.Name(where.Workflow), photoWords(where.Photos))
 	for i, b := range where.Batches {
 		if i == shownBatches {
 			fmt.Fprintf(table, "\tand %d older\n", len(where.Batches)-shownBatches)

@@ -135,7 +135,7 @@ func TestTheWorkflowsLastSeenAreTheOnesCompleted(t *testing.T) {
 		t.Fatal(f.output())
 	}
 	f.run("completion", "--workflows")
-	if got := f.stdout.String(); got != "calibration_v1\nleaf_area_v1\n" || f.stderr.Len() > 0 {
+	if got := f.stdout.String(); got != "calibration\nleaf_area\n" || f.stderr.Len() > 0 {
 		t.Fatalf("after workflows:\n%s", f.output())
 	}
 	calls := f.calls
@@ -160,7 +160,7 @@ func TestTheWorkflowsLastSeenAreTheOnesCompleted(t *testing.T) {
 	f.workflows = `{"object":"list","data":[{"id":"image_quality_v1","object":"workflow","name":"Image quality"},{"id":"$(rm -rf ~)","object":"workflow","name":"Not one"}],"hasMore":false}`
 	f.run("status")
 	f.run("completion", "--workflows")
-	if got := f.stdout.String(); got != "image_quality_v1\n" {
+	if got := f.stdout.String(); got != "image_quality\n" {
 		t.Errorf("after status:\n%s", f.output())
 	}
 

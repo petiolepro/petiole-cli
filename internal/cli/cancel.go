@@ -63,9 +63,9 @@ func cancelBatches(ctx context.Context, env Env, workflow string, args []string)
 		return ExitFailed
 	}
 
-	recorded := folder.Recorded(root)
-	if workflow != "" {
-		recorded = []string{workflow}
+	recorded, ok := recordedAs(env, name, root, workflow)
+	if !ok {
+		return ExitFailed
 	}
 	code, cancelled, known := ExitOK, 0, false
 	for _, id := range recorded {
@@ -131,7 +131,7 @@ func (s *session) cancel(ctx context.Context, ids []string) int {
 	// whose photos have all changed since is cancelled all the same. The
 	// photos measured whose result is still to be read have it read: what
 	// ran keeps its results.
-	plan := s.record.Plan(s.check, false)
+	plan := s.record.Plan(s.check, false, "")
 	s.plan = folder.Plan{Collect: plan.Collect}
 	for _, follow := range plan.Batches {
 		if slices.Contains(ids, follow.ID) {
@@ -148,7 +148,7 @@ func (s *session) cancel(ctx context.Context, ids []string) int {
 	close(asked)
 	s.options.Batches, s.options.Cancel = true, asked
 
-	fmt.Fprintf(env.Stdout, "Cancelling %s of %s, in %s.\n", plural(len(ids), "batch "+ids[0], fmt.Sprintf("%d batches", len(ids))), s.workflow.ID, s.record.Root())
+	fmt.Fprintf(env.Stdout, "Cancelling %s of %s, in %s.\n", plural(len(ids), "batch "+ids[0], fmt.Sprintf("%d batches", len(ids))), folder.Name(s.workflow.ID), s.record.Root())
 	result := s.execute(ctx, func(event run.Event) {
 		if words := batchLine(event); words != "" {
 			fmt.Fprintln(env.Stdout, words)
