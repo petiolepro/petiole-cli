@@ -369,6 +369,39 @@ func (r *runner) startBatch(ctx context.Context, job *batchJob) {
 	job.stage = stageFollow
 }
 
+// cancelBatches cancels the run: nothing more is sent, nor put, nor
+// made, and each batch made is cancelled. A batch not started is
+// cancelled at once; one running ends once its photos under way have,
+// and is followed until then.
+func (r *runner) cancelBatches(ctx context.Context) {
+	r.cancel = nil
+	r.stopped = true
+	for _, job := range r.jobs {
+		if job.id == "" || job.stage == stageDone {
+			continue
+		}
+		batch, err := r.client.CancelBatch(ctx, job.id)
+		r.heard(err)
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			return
+		case api.Missing(err):
+			r.stop(&BatchMissingError{Batch: job.id, Record: r.record.Path()})
+			return
+		default:
+			r.stop(fmt.Errorf("batch %s could not be cancelled: %w", job.id, err))
+			return
+		}
+		r.record.Batches[job.id] = BatchRecordOf(batch, len(job.photos))
+		job.stage, job.puts, job.scanned = stageFollow, nil, time.Time{}
+		r.result.Cancelled = append(r.result.Cancelled, job.id)
+		r.touch()
+		r.report(Event{Kind: BatchCancelling, Batch: job.id, BatchRecord: *r.record.Batches[job.id]})
+	}
+	r.save()
+}
+
 // failed takes the error of a batch's step that the step has no answer
 // of its own to. The key refused stops the run, and so does a batch the
 // API has not for this key, or an answer that asking again will not
@@ -530,6 +563,8 @@ func BatchRecordOf(batch api.Batch, items int) *folder.BatchRecord {
 		ExpiresAt: batch.ExpiresAt,
 		StartedAt: batch.StartedAt,
 		EndedAt:   batch.EndedAt,
+		// When its cancellation was asked for, while it runs on.
+		CancelRequestedAt: batch.CancelRequestedAt,
 	}
 }
 

@@ -96,7 +96,7 @@ func TestARunOf100IsSeenWhole(t *testing.T) {
 		"Table  the last",
 		"  plot 2/IMG_0049.jpg     2      31.20         23.00       201.33",
 		"Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.",
-		"q stop   f what was not measured   o open the folder of results",
+		"q stop   c cancel   f what was not measured   o open the folder of results",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the view lacks %q", want)
@@ -153,7 +153,7 @@ func TestEachPhaseSaysItsKeys(t *testing.T) {
 		want  string
 	}{
 		{Ready, "Enter send   q leave"},
-		{Going, "q stop   f what was not measured"},
+		{Going, "q stop   c cancel   f what was not measured"},
 		{Stopping, "stopping: what was sent is kept"},
 		{Done, "q leave   f what was not measured"},
 	} {

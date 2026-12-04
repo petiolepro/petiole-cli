@@ -29,7 +29,10 @@ type Batch struct {
 	CreatedAt string      `json:"createdAt"`
 	ExpiresAt string      `json:"expiresAt"`
 	StartedAt string      `json:"startedAt"`
-	EndedAt   string      `json:"endedAt"`
+	// CancelRequestedAt is when its cancellation was asked for: a running
+	// batch stays running until the photos under way have ended.
+	CancelRequestedAt string `json:"cancelRequestedAt"`
+	EndedAt           string `json:"endedAt"`
 }
 
 // BatchCounts is a batch's items by where they stand.
@@ -184,6 +187,18 @@ func (c *Client) BatchItems(ctx context.Context, id string) ([]BatchItem, error)
 		}
 		after = page.Data[len(page.Data)-1].CustomID
 	}
+}
+
+// CancelBatch cancels a batch: its photos not yet run never are, at no
+// cost, and those that ran keep their results. One not started is
+// cancelled at once; one running stays running until the photos under
+// way have ended. One that has ended is answered as it is, so the call
+// may be repeated.
+func (c *Client) CancelBatch(ctx context.Context, id string) (Batch, error) {
+	var batch Batch
+	err := c.send(ctx, call{method: http.MethodPost, path: "/v1/batches/" + url.PathEscape(id) + "/cancel", header: idempotency("petiole-cli-cancel-" + id)}, &batch)
+
+	return batch, err
 }
 
 // StartBatch starts a batch whose photos are uploaded. A large batch may

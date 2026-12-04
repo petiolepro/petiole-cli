@@ -152,7 +152,16 @@ type BatchRecord struct {
 	CreatedAt string      `json:"createdAt,omitempty"`
 	ExpiresAt string      `json:"expiresAt,omitempty"`
 	StartedAt string      `json:"startedAt,omitempty"`
-	EndedAt   string      `json:"endedAt,omitempty"`
+	// CancelRequestedAt is when its cancellation was asked for; a batch
+	// running then is cancelled once its photos under way have ended.
+	CancelRequestedAt string `json:"cancelRequestedAt,omitempty"`
+	EndedAt           string `json:"endedAt,omitempty"`
+}
+
+// Cancelling says the batch's cancellation was asked for, and it has not
+// ended: its photos under way are ending.
+func (b *BatchRecord) Cancelling() bool {
+	return b.CancelRequestedAt != "" && !b.Final()
 }
 
 // BatchCounts is a batch's photos by where they stand.

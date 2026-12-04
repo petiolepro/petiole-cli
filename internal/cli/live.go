@@ -21,8 +21,8 @@ const frameEvery = 150 * time.Millisecond
 
 // live is the live view of a session: the check, then the run as it goes,
 // a mark and a line a photo, the totals and the table's rows as they
-// arrive. q stops the run, f shows what was not measured, o opens the
-// folder of results. Interactive, as `petiole` alone is, it sends nothing
+// arrive. q stops following the run, c twice cancels it on the platform,
+// f shows what was not measured, o opens the folder of results. Interactive, as `petiole` alone is, it sends nothing
 // until Enter, and stays when the run is done until q; otherwise it
 // starts at once and leaves at the end. Either way it says the run in
 // plain lines once the terminal is given back.
@@ -53,6 +53,11 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// c asks to cancel the run's batches, and c again does: the run then
+	// sends nothing more and follows them until they are cancelled.
+	cancelRun := make(chan struct{})
+	s.options.Cancel = cancelRun
+	cancelAsked, cancelling := false, false
 	results := make(chan run.Result, 1)
 	t := newTally(s.registry)
 	var result run.Result
@@ -118,6 +123,9 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 				screen.Draw(model.Render(screen.Size()))
 			}
 		case key, ok := <-keys:
+			if key != 'c' && key != 'C' {
+				cancelAsked = false
+			}
 			switch {
 			case !ok:
 				keys = nil
@@ -126,6 +134,15 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 				leave = quit()
 			case key == tui.KeyEnter && model.Phase() == tui.Ready:
 				begin()
+			case (key == 'c' || key == 'C') && model.Phase() == tui.Going && !cancelling:
+				if !cancelAsked {
+					cancelAsked = true
+					model.Say("c again cancels this run's batches on the platform: the photos not yet run are not run, at no cost. q only stops following them.")
+					break
+				}
+				cancelling = true
+				close(cancelRun)
+				model.Say("Cancelling: nothing more is sent, and the batches end once their photos under way have.")
 			case key == 'f' || key == 'F':
 				model.ToggleFailures()
 			case key == 'o' || key == 'O':
@@ -314,6 +331,8 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 		return "The day's analyses are used up. " + table
 	case errors.Is(result.Err, context.Canceled):
 		return "Stopped. " + table
+	case len(result.Cancelled) > 0:
+		return "Cancelled: the photos not run cost nothing, and the next run sends them. " + table
 	case result.Err != nil:
 		return "Stopped: " + strings.TrimSuffix(stopWords(result.Err, s.base), ".") + ". " + table
 	case !executed:

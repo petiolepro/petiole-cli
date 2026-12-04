@@ -61,6 +61,8 @@ type statusBatch struct {
 	Reason string             `json:"reason,omitempty"`
 	Made   string             `json:"createdAt,omitempty"`
 	Ended  string             `json:"endedAt,omitempty"`
+	// Cancel is when its cancellation was asked for.
+	Cancel string `json:"cancelRequestedAt,omitempty"`
 }
 
 type statusWorkflow struct {
@@ -244,7 +246,7 @@ func workflowStatus(ctx context.Context, client *api.Client, root, workflow stri
 				b = *run.BatchRecordOf(live, b.Items)
 			}
 		}
-		out.Batches = append(out.Batches, statusBatch{ID: id, Status: b.Status, Items: b.Items, Counts: b.Counts, Code: b.Code, Reason: b.Reason, Made: b.CreatedAt, Ended: b.EndedAt})
+		out.Batches = append(out.Batches, statusBatch{ID: id, Status: b.Status, Items: b.Items, Counts: b.Counts, Code: b.Code, Reason: b.Reason, Made: b.CreatedAt, Ended: b.EndedAt, Cancel: b.CancelRequestedAt})
 	}
 
 	return out, nil
@@ -280,7 +282,11 @@ func printFolder(table *tabwriter.Writer, where statusFolder) {
 		if b.Code != "" {
 			words += "; stopped: " + codeAndReason(b.Code, b.Reason)
 		}
-		fmt.Fprintf(table, "%s\t%s  %s  %s  %s\n", label, b.ID, b.Status, words, when)
+		state := b.Status
+		if b.Cancel != "" && b.Ended == "" && state == folder.BatchRunning {
+			state = "cancelling"
+		}
+		fmt.Fprintf(table, "%s\t%s  %s  %s  %s\n", label, b.ID, state, words, when)
 	}
 	if where.Alone != nil {
 		fmt.Fprintf(table, "Sent alone\t%s\n", photoWords(*where.Alone))

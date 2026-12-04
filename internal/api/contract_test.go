@@ -344,6 +344,7 @@ func TestTheBatchesAreTheSpecsOperations(t *testing.T) {
 	fields(t, s, "BatchUploadList", batchUploadList{})
 	fields(t, s, "BatchUpload", BatchUpload{})
 	operation(t, s, "post", "/v1/batches/{id}/start", []parameter{{"id", "path"}, {"Idempotency-Key", "header"}}, "200", "Batch")
+	operation(t, s, "post", "/v1/batches/{id}/cancel", []parameter{{"id", "path"}, {"Idempotency-Key", "header"}}, "200", "Batch")
 	operation(t, s, "get", "/v1/batches/{id}/items", []parameter{{"id", "path"}, {"limit", "query"}, {"startingAfter", "query"}}, "200", "BatchItemList")
 	fields(t, s, "BatchItemList", batchItemList{})
 	fields(t, s, "BatchItem", BatchItem{})

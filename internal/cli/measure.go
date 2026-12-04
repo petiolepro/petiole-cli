@@ -157,36 +157,16 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	if client == nil {
 		return nil, code
 	}
-	s := &session{env: env, base: base, client: client, options: run.Defaults(workflow), dailyLimit: dailyLimit}
-	if env.Run != nil {
-		s.options = env.Run(workflow)
-	} else {
-		s.client.Pace = &api.Pacer{Every: time.Minute / perMinute, Burst: 10}
-	}
-
+	s := newSession(env, client, base, workflow)
+	s.dailyLimit = dailyLimit
 	workflows, err := s.client.Workflows(ctx)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed
 	}
-	var found bool
-	if s.workflow, found = usable(env, name, workflows, workflow); !found {
+	if !s.choose(ctx, name, workflows, workflow) {
 		return nil, ExitFailed
 	}
-	if !folder.ValidWorkflow(s.workflow.ID) {
-		fmt.Fprintf(env.Stderr, "%s: the API names a workflow %q, which cannot name a folder of results.\n", name, s.workflow.ID)
-		return nil, ExitFailed
-	}
-	// Any other workflow's table is written from the registry: its
-	// columns are its object types' properties.
-	if s.workflow.ID != folder.LeafArea {
-		if s.registry, err = s.client.ObjectTypes(ctx); err != nil {
-			fmt.Fprintf(env.Stderr, "%s: the registry of object types could not be read. %s\n", name, explain(err, base))
-			return nil, ExitFailed
-		}
-		s.columns = s.registry.Columns(s.workflow.ObjectTypes)
-	}
-	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
 
 	// An API with batches sends the photos in them: they run together,
 	// and outside the day's analyses and the cap on those running. Only
@@ -256,6 +236,46 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	s.notSent = append(append([]folder.Left{}, s.check.Left...), s.plan.Unread...)
 
 	return s, ExitOK
+}
+
+// newSession is a session of the client, its requests paced to the
+// API's limit, and its run's options, of the workflow.
+func newSession(env Env, client *api.Client, base, workflow string) *session {
+	s := &session{env: env, base: base, client: client, options: run.Defaults(workflow)}
+	if env.Run != nil {
+		s.options = env.Run(workflow)
+	} else {
+		s.client.Pace = &api.Pacer{Every: time.Minute / perMinute, Burst: 10}
+	}
+
+	return s
+}
+
+// choose takes the workflow of id among those the key may use, and, for
+// any but the leaf area, the registry its table's columns are written
+// from. What stops it is said on stderr, under name.
+func (s *session) choose(ctx context.Context, name string, workflows []api.Workflow, id string) bool {
+	var found bool
+	if s.workflow, found = usable(s.env, name, workflows, id); !found {
+		return false
+	}
+	if !folder.ValidWorkflow(s.workflow.ID) {
+		fmt.Fprintf(s.env.Stderr, "%s: the API names a workflow %q, which cannot name a folder of results.\n", name, s.workflow.ID)
+		return false
+	}
+	s.takes = folder.Takes{Workflow: s.workflow.ID, Types: s.workflow.Inputs.MimeTypes, MaxBytes: s.workflow.Inputs.MaxSizeBytes}
+	// Any other workflow's table is written from the registry: its
+	// columns are its object types' properties.
+	if s.workflow.ID != folder.LeafArea {
+		var err error
+		if s.registry, err = s.client.ObjectTypes(ctx); err != nil {
+			fmt.Fprintf(s.env.Stderr, "%s: the registry of object types could not be read. %s\n", name, explain(err, s.base))
+			return false
+		}
+		s.columns = s.registry.Columns(s.workflow.ObjectTypes)
+	}
+
+	return true
 }
 
 // hasFiles says the folder has a photo, or an image it would not send.
@@ -724,6 +744,8 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 			result.Quota.Detail, unsent, plural(unsent, "photo was", "photos were"), untilMidnight(time.Now().UTC()))
 	case errors.Is(result.Err, context.Canceled):
 		fmt.Fprintln(env.Stdout, "Stopped.")
+	case len(result.Cancelled) > 0:
+		fmt.Fprintf(env.Stdout, "Cancelled %s on the platform: %s.\n", plural(len(result.Cancelled), "the batch", "the batches"), strings.Join(result.Cancelled, ", "))
 	case result.Err != nil:
 		fmt.Fprintln(env.Stderr, "petiole measure:", stopWords(result.Err, base))
 	}
@@ -800,6 +822,12 @@ func batchLine(event run.Event) string {
 		return fmt.Sprintf("Batch %s made for %d %s; putting them to its uploads.", event.Batch, b.Items, plural(b.Items, "photo", "photos"))
 	case run.BatchStarted:
 		return fmt.Sprintf("Batch %s started: the platform runs it whether this goes on or not.", event.Batch)
+	case run.BatchCancelling:
+		if b.Final() {
+			// Cancelled at once: its end says so.
+			return ""
+		}
+		return fmt.Sprintf("Batch %s: cancelling. Its photos under way end; the rest are not run, at no cost.", event.Batch)
 	case run.BatchEnded:
 		switch {
 		case b.Status == folder.BatchExpired:

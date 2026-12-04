@@ -445,7 +445,7 @@ func (m *Model) failureList(d *drawing, room int) []string {
 func (m *Model) footer(d *drawing) []string {
 	keys := map[Phase]string{
 		Ready:    "Enter send   q leave",
-		Going:    "q stop   f what was not measured   o open the folder of results",
+		Going:    "q stop   c cancel   f what was not measured   o open the folder of results",
 		Stopping: "stopping: what was sent is kept",
 		Done:     "q leave   f what was not measured   o open the folder of results",
 	}[m.phase]

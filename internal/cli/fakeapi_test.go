@@ -89,6 +89,7 @@ type fakeBatch struct {
 	id, workflow         string
 	status, code, reason string
 	createdAt, endedAt   string
+	cancelRequestedAt    string
 	items                []*fakeItem
 }
 
@@ -435,6 +436,9 @@ func (f *fakeAPI) batch(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "hasMore": false})
 	case r.Method == http.MethodPost && what == "start":
 		f.startBatch(w, b)
+	case r.Method == http.MethodPost && what == "cancel":
+		f.cancelBatch(b)
+		json.NewEncoder(w).Encode(f.batchView(b))
 	case r.Method == http.MethodGet && what == "items":
 		data := []any{}
 		for i, item := range b.items {
@@ -601,6 +605,33 @@ func (f *fakeAPI) startBatch(w http.ResponseWriter, b *fakeBatch) {
 	json.NewEncoder(w).Encode(f.batchView(b))
 }
 
+// cancelBatch cancels a batch, as the API does: one not started at once,
+// its photos skipped; one running once its photos under way have ended,
+// those not started skipped, with no analysis; one that has ended is
+// left as it is.
+func (f *fakeAPI) cancelBatch(b *fakeBatch) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	switch b.status {
+	case "uploading", "queued":
+		for _, item := range b.items {
+			item.status, item.code = "skipped", "batch_cancelled"
+		}
+		b.status, b.cancelRequestedAt, b.endedAt = "cancelled", now, now
+	case "running":
+		if b.cancelRequestedAt == "" {
+			b.cancelRequestedAt = now
+		}
+		for _, item := range b.items {
+			if a := item.analysis; a != nil && !a.final && a.status == "queued" {
+				delete(f.analyses, a.id)
+				item.analysis, item.status, item.code = nil, "skipped", "batch_cancelled"
+			}
+		}
+		// Answered running: it is cancelled once read with its photos
+		// under way ended.
+	}
+}
+
 // runBatch moves a batch on, as the platform does: 10 of its photos at a
 // time, and the stop once more than half of its first 50 to end were not
 // measured.
@@ -646,6 +677,9 @@ func (f *fakeAPI) runBatch(b *fakeBatch) {
 		}
 	}
 	b.status, b.endedAt = "ended", time.Now().UTC().Format(time.RFC3339)
+	if b.cancelRequestedAt != "" {
+		b.status = "cancelled"
+	}
 }
 
 func (f *fakeAPI) batchView(b *fakeBatch) map[string]any {
@@ -668,6 +702,9 @@ func (f *fakeAPI) batchView(b *fakeBatch) map[string]any {
 	}
 	if b.endedAt != "" {
 		view["endedAt"] = b.endedAt
+	}
+	if b.cancelRequestedAt != "" {
+		view["cancelRequestedAt"] = b.cancelRequestedAt
 	}
 	return view
 }

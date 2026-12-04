@@ -49,6 +49,11 @@ type Options struct {
 	BatchSize int
 	Putting   int
 	ItemScan  time.Duration
+	// Cancel, once it is closed, cancels the run: nothing more is sent,
+	// and each batch it made or follows is cancelled, its photos not yet
+	// run never run, at no cost. The batches are followed until they are
+	// cancelled, and the photos that ran have their results read.
+	Cancel <-chan struct{}
 }
 
 // Defaults are a run's options: 8 analyses at once of the organisation's
@@ -81,10 +86,11 @@ const (
 	// Changed: its analysis moved on, to Entry.Status and Step.
 	Changed
 	// BatchMade, BatchStarted and BatchEnded: a batch, Batch, as
-	// BatchRecord has it.
+	// BatchRecord has it. BatchCancelling: its cancellation was asked for.
 	BatchMade
 	BatchStarted
 	BatchEnded
+	BatchCancelling
 )
 
 // Event is a photo's change, as it happens.
@@ -117,6 +123,8 @@ type Result struct {
 	Running []string
 	// Quota is the API's answer when the day's quota was used up.
 	Quota *api.Error
+	// Cancelled are the batches cancelled in this run, by Options.Cancel.
+	Cancelled []string
 	// Err stopped the run early: the key refused, the record not
 	// written, the API lost, or the context done.
 	Err error
@@ -197,6 +205,8 @@ type runner struct {
 	jobs    []*batchJob
 	putting int
 	puts    chan putOutcome
+	// cancel is Options.Cancel until it is taken, then nil.
+	cancel <-chan struct{}
 	// dirty: the record has changes that are written at most each
 	// saveEvery; saved is when it was last written.
 	dirty bool
@@ -242,6 +252,7 @@ func Run(ctx context.Context, client *api.Client, record *folder.Record, plan fo
 	if r.report == nil {
 		r.report = func(Event) {}
 	}
+	r.cancel = opts.Cancel
 	sendCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r.cancelSends = cancel
@@ -278,6 +289,16 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		r.drain()
 	}()
 	for {
+		// Asked before a step is taken: a batch of an earlier run is not
+		// put to nor started, only cancelled.
+		select {
+		case <-r.cancel:
+			r.cancelBatches(ctx)
+		default:
+		}
+		if r.result.Err != nil {
+			return
+		}
 		r.advanceBatches(sendCtx)
 		r.startPuts(sendCtx)
 		r.startSends(sendCtx)
@@ -299,6 +320,8 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 			r.putting--
 			r.heard(p.err)
 			r.tookPut(p)
+		case <-r.cancel:
+			r.cancelBatches(ctx)
 		case <-ticker.C:
 			if len(r.flights) > 0 {
 				r.poll(ctx)

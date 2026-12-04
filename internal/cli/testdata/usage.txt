@@ -6,6 +6,8 @@ what it would send; Enter sends it, and the run is followed live.
 Usage:
   petiole login      keep an API key on this computer
   petiole measure    measure the photos of this folder, or of the one given
+  petiole cancel     stop this folder's batches on the platform; the photos not
+                     yet run are not run, at no cost
   petiole status     say which key is kept, what it may use, and where
                      this folder's runs stand
   petiole workflows  list the workflows this key may use, and what each takes

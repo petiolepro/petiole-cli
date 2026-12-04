@@ -119,6 +119,20 @@ func Commands() []Command {
 			},
 		},
 		{
+			Name:    "cancel",
+			Args:    "[folder or batch]",
+			MaxArgs: 1,
+			Summary: "stop this folder's batches on the platform; the photos not\nyet run are not run, at no cost",
+			Exits: []ExitCode{
+				{ExitOK, "every batch asked for is cancelled, or had ended, and the table is written"},
+				{ExitFailed, "it stopped before the batches were cancelled, or could not cancel one, and said why"},
+			},
+			define: func(set *flag.FlagSet) runner {
+				workflow := set.String("workflow", "", "cancel the batches of workflow `id` alone, and not every workflow's")
+				return func(ctx context.Context, env Env, args []string) int { return cancelBatches(ctx, env, *workflow, args) }
+			},
+		},
+		{
 			Name:    "status",
 			Args:    "[folder]",
 			MaxArgs: 1,
