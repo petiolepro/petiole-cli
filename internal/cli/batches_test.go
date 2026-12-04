@@ -66,7 +66,7 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 
 	b.measureCode = b.measure(ctx)
 
-	b.expect(ExitFailed, "Sending 300 photos in 1 batch of leaf_area_v1", "started: the platform runs it whether this goes on or not.", "Stopped.")
+	b.expect(ExitAgain, "Sending 300 photos in 1 batch of leaf_area_v1", "started: the platform runs it whether this goes on or not.", "Stopped.")
 	record := b.record()
 	for _, batch := range record.Batches {
 		if batch.Status != "running" {
@@ -114,8 +114,13 @@ func TestUploadsCutShortAreFinishedByTheNextRun(t *testing.T) {
 
 	b.measureCode = b.measure(ctx)
 
-	if b.measureCode != ExitFailed || b.api.batchStatuses()[0] != "uploading" {
+	if b.measureCode != ExitAgain || b.api.batchStatuses()[0] != "uploading" {
 		t.Fatalf("exit %d, batches %v:\n%s", b.measureCode, b.api.batchStatuses(), b.output())
+	}
+	// Its batch has not started: nothing of it runs, and the run says so.
+	b.expect(ExitAgain, "Stopped.", "40 photos wait in a batch that has not started, and runs nothing until the next run starts it: run `petiole measure` again within a day of its making")
+	if strings.Contains(b.stdout.String(), "go on running") {
+		t.Errorf("a batch not started was said to run:\n%s", b.output())
 	}
 	put := b.api.puts
 	b.api.do(func(f *fakeAPI) { f.holdPutsAt = 0 })
@@ -185,7 +190,7 @@ func TestAPhotoThatDidNotReachItsBatchIsSentAgain(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed, "IMG_0003.jpg  not run: the photo did not reach its batch; the next run sends it again", "ended: 5 photos: 4 measured, 1 not run.",
+	b.expect(ExitAgain, "IMG_0003.jpg  not run: the photo did not reach its batch; the next run sends it again", "ended: 5 photos: 4 measured, 1 not run.",
 		"photo_missing")
 
 	b.api.failPuts = nil
@@ -202,7 +207,7 @@ func TestABatchThatCannotStartTodayWaits(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed, "The day's analyses are used up: The organisation has started its batch photos of today, UTC. The batch waits, its photos uploaded: run petiole measure again after midnight UTC")
+	b.expect(ExitAgain, "The day's analyses are used up: The organisation has started its batch photos of today, UTC. The batch waits, its photos uploaded: run petiole measure again after midnight UTC")
 	if statuses := b.api.batchStatuses(); !slices.Equal(statuses, []string{"uploading"}) || b.api.puts != 5 {
 		t.Fatalf("batches %v, %d put", statuses, b.api.puts)
 	}
@@ -262,7 +267,7 @@ func TestAFolderSentWithAnotherOrganisationsKeyIsNotFollowedNorSentAgain(t *test
 	b.photos(5, "")
 	b.api.batchQuota = 0
 	b.measureCode = b.measure(context.Background())
-	if statuses := b.api.batchStatuses(); b.measureCode != ExitFailed || !slices.Equal(statuses, []string{"uploading"}) {
+	if statuses := b.api.batchStatuses(); b.measureCode != ExitAgain || !slices.Equal(statuses, []string{"uploading"}) {
 		t.Fatalf("exit %d, batches %v:\n%s", b.measureCode, statuses, b.output())
 	}
 	before, err := os.ReadFile(folder.RecordPath(b.dir, folder.LeafArea))

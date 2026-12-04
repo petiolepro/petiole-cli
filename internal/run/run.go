@@ -49,6 +49,10 @@ type Options struct {
 	BatchSize int
 	Putting   int
 	ItemScan  time.Duration
+	// Detach leaves once every photo is sent and every batch started,
+	// without following them nor reading results: the next run follows
+	// them, as it does after a run that was stopped.
+	Detach bool
 	// Cancel, once it is closed, cancels the run: nothing more is sent,
 	// and each batch it made or follows is cancelled, its photos not yet
 	// run never run, at no cost. The batches are followed until they are
@@ -99,8 +103,12 @@ type Event struct {
 	Rel   string
 	Entry folder.Entry
 	// Reason says why a photo was not sent, or why its result was not
-	// read.
+	// read, and Code names why a photo was not sent.
 	Reason string
+	Code   string
+	// Again says of a photo not sent that the next run sends it again by
+	// itself; when not, a person should look at it first.
+	Again bool
 	// Step is where a running analysis is: "step 2 of 5".
 	Step string
 	// Batch and BatchRecord are a batch's event's.
@@ -119,8 +127,14 @@ type Result struct {
 	// the network or an interrupt stopped it first.
 	Unsent []string
 	// Running are the photos whose analysis had not ended when the run
-	// stopped.
+	// stopped: sent alone, or in a batch that has started, they go on
+	// running on the platform.
 	Running []string
+	// Waiting are the photos of a batch that had not started when the run
+	// stopped, put or still to put: the batch runs nothing until the
+	// next run finishes its uploads and starts it, and expires a day
+	// after its making.
+	Waiting []string
 	// Quota is the API's answer when the day's quota was used up.
 	Quota *api.Error
 	// Cancelled are the batches cancelled in this run, by Options.Cancel.
@@ -269,12 +283,15 @@ func Run(ctx context.Context, client *api.Client, record *folder.Record, plan fo
 			switch entry := r.record.Photos[send.Rel]; {
 			case job.stage == stageMake:
 				r.result.Unsent = append(r.result.Unsent, send.Rel)
+			case entry != nil && entry.Batch == job.id && (entry.Status == folder.StatusUploading || entry.Status == folder.StatusUploaded):
+				r.result.Waiting = append(r.result.Waiting, send.Rel)
 			case entry != nil && entry.Batch == job.id && !entry.Ended():
 				r.result.Running = append(r.result.Running, send.Rel)
 			}
 		}
 	}
 	slices.Sort(r.result.Running)
+	slices.Sort(r.result.Waiting)
 
 	return r.result
 }
@@ -303,7 +320,8 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		r.startPuts(sendCtx)
 		r.startSends(sendCtx)
 		r.startCollects(sendCtx)
-		if r.sending == 0 && r.collecting == 0 && len(r.flights) == 0 && len(r.toCollect) == 0 && (len(r.pending) == 0 || r.stopped) && !r.batchesBusy() {
+		following := len(r.flights) > 0 || len(r.toCollect) > 0
+		if r.sending == 0 && r.collecting == 0 && (!following || r.opts.Detach) && (len(r.pending) == 0 || r.stopped) && !r.batchesBusy() {
 			return
 		}
 		select {
@@ -323,7 +341,7 @@ func (r *runner) loop(ctx, sendCtx context.Context) {
 		case <-r.cancel:
 			r.cancelBatches(ctx)
 		case <-ticker.C:
-			if len(r.flights) > 0 {
+			if len(r.flights) > 0 && !r.opts.Detach {
 				r.poll(ctx)
 			}
 			r.followBatches(ctx)
@@ -369,7 +387,7 @@ func (r *runner) drain() {
 }
 
 func (r *runner) startCollects(ctx context.Context) {
-	for len(r.toCollect) > 0 && r.result.Err == nil && r.collecting < max(r.opts.Collecting, 1) {
+	for len(r.toCollect) > 0 && !r.opts.Detach && r.result.Err == nil && r.collecting < max(r.opts.Collecting, 1) {
 		job := r.toCollect[0]
 		r.toCollect = r.toCollect[1:]
 		r.collecting++
@@ -468,7 +486,7 @@ func (r *runner) took(ctx context.Context, o outcome) {
 	var unread readError
 	switch {
 	case errors.As(o.err, &unread):
-		r.notSent(send.Rel, "could not be read: "+unread.Error())
+		r.notSent(send.Rel, folder.CodeUnreadable, "could not be read: "+unread.Error(), false)
 	case ctx.Err() != nil || errors.Is(o.err, context.Canceled):
 		r.pending = append([]folder.Send{send}, r.pending...)
 	case !errors.As(o.err, &apiErr):
@@ -498,7 +516,7 @@ func (r *runner) took(ctx context.Context, o outcome) {
 		}
 		r.record.Photos[send.Rel] = entry
 		r.save()
-		r.notSent(send.Rel, explain(apiErr))
+		r.notSent(send.Rel, apiErr.Code, explain(apiErr), true)
 	case apiErr.Status >= 400 && apiErr.Status < 500:
 		entry.Status = folder.StatusRefused
 		entry.Code = apiErr.Code
@@ -519,16 +537,18 @@ func (r *runner) took(ctx context.Context, o outcome) {
 func (r *runner) later(send folder.Send, reason string) {
 	r.tries[send.Rel]++
 	if r.tries[send.Rel] >= r.opts.Tries {
-		r.notSent(send.Rel, "could not be sent: "+reason)
+		r.notSent(send.Rel, folder.CodeNotSent, "could not be sent: "+reason, true)
 		return
 	}
 	r.pending = append(r.pending, send)
 	r.hold = time.Now().Add(time.Duration(r.tries[send.Rel]) * r.opts.Poll)
 }
 
-func (r *runner) notSent(rel, reason string) {
-	r.result.NotSent = append(r.result.NotSent, folder.Left{Rel: rel, Reason: reason})
-	r.report(Event{Kind: NotSent, Rel: rel, Reason: reason})
+// notSent: a photo could not be sent in this run, for code and reason;
+// again says the next run sends it again by itself.
+func (r *runner) notSent(rel, code, reason string, again bool) {
+	r.result.NotSent = append(r.result.NotSent, folder.Left{Rel: rel, Code: code, Reason: reason})
+	r.report(Event{Kind: NotSent, Rel: rel, Code: code, Reason: reason, Again: again})
 }
 
 // listPages bounds the pages of the list read in one poll.

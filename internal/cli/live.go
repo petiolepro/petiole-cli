@@ -102,7 +102,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 		}
 		stopping = true
 		cancel()
-		model.SetPhase(tui.Stopping, "Stopping. The analyses sent go on running on the platform; the next run follows them.")
+		model.SetPhase(tui.Stopping, "Stopping. What has started goes on running on the platform, and a batch not started waits; the next run follows both.")
 		return false
 	}
 	ticker := time.NewTicker(frameEvery)
@@ -164,7 +164,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	}
 	code := s.code()
 	if executed {
-		code = max(code, summarise(env, s.base, s.record, result, t.counts))
+		code = worse(code, summarise(env, s.base, s.record, result, t.counts, false))
 	} else {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	}

@@ -38,6 +38,7 @@ const (
 // measureOptions are petiole measure's flags.
 type measureOptions struct {
 	dryRun, plain, again bool
+	asJSON, detach       bool
 	limit, dailyLimit    int
 	workflow             string
 }
@@ -45,7 +46,10 @@ type measureOptions struct {
 // measure checks a folder's photos against what the workflow takes, then
 // sends each as an analysis and follows it to its end, writing the table
 // and the marked photos beside them. In a terminal it is the live view;
-// with --plain, or when the output is no terminal, a line a photo.
+// with --plain, or when the output is no terminal, a line a photo. With
+// --json, stdout is a JSON line an event, and the words go to stderr.
+// With --detach, it leaves once the photos are sent and their batches
+// started.
 func measure(ctx context.Context, env Env, o measureOptions, paths []string) int {
 	if o.limit < 0 || o.dailyLimit < 0 {
 		fmt.Fprintln(env.Stderr, "petiole measure: --limit and --daily-limit are counts of photos.")
@@ -56,20 +60,29 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 		path = paths[0]
 	}
 
+	var out *lines
+	if o.asJSON {
+		out = newLines(env.Stdout)
+		env.Stdout = env.Stderr
+	}
 	s, code := prepare(ctx, env, "petiole measure", path, o.workflow, o.limit, o.dailyLimit, o.again)
 	if s == nil {
 		return code
 	}
-	if env.Screen != nil && !o.plain && !o.dryRun && s.hasFiles() {
+	s.lines, s.options.Detach = out, o.detach
+	if env.Screen != nil && !o.plain && !o.asJSON && !o.detach && !o.dryRun && s.hasFiles() {
 		return live(ctx, env, s, false)
 	}
 	s.printCheck()
+	s.lines.check(s)
 	if o.dryRun {
 		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(s.startWords(), "Sending", "A run would send", 1))
+		s.lines.done(s, run.Result{}, counts{}, folder.Summary{}, ExitOK)
 		return ExitOK
 	}
 	if !s.hasFiles() {
 		fmt.Fprintf(env.Stdout, "No photo here to send to %s.\n", s.workflow.ID)
+		s.lines.done(s, run.Result{}, counts{}, folder.Summary{}, ExitFailed)
 		return ExitFailed
 	}
 
@@ -81,6 +94,7 @@ func (s *session) plainRun(ctx context.Context) int {
 	env := s.env
 	code := s.code()
 	var result run.Result
+	t := newTally(s.registry)
 	if s.work() == 0 {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	} else {
@@ -91,8 +105,8 @@ func (s *session) plainRun(ctx context.Context) int {
 		s.printStart()
 		total := s.work()
 		count := 0
-		t := newTally(s.registry)
 		result = s.execute(ctx, func(event run.Event) {
+			s.lines.event(event)
 			if words := batchLine(event); words != "" {
 				fmt.Fprintln(env.Stdout, words)
 			}
@@ -101,15 +115,17 @@ func (s *session) plainRun(ctx context.Context) int {
 				fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, event.Rel, words)
 			}
 		})
-		code = max(code, summarise(env, s.base, s.record, result, t.counts))
+		code = worse(code, summarise(env, s.base, s.record, result, t.counts, s.options.Detach))
 	}
 
 	summary, err := s.finish(result)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "petiole measure:", err)
-		return ExitFailed
+		code = ExitFailed
+	} else {
+		printTable(env, summary, s.registry)
 	}
-	printTable(env, summary, s.registry)
+	s.lines.done(s, result, t.counts, summary, code)
 
 	return code
 }
@@ -121,6 +137,8 @@ type session struct {
 	base string
 	// workflow is what the photos are run through, as the API gave it.
 	workflow api.Workflow
+	// lines writes the run as JSON lines, with --json; nil without.
+	lines *lines
 	// registry is the API's object types, and columns the table's of
 	// them, for any workflow but the leaf area, whose table is its own.
 	registry api.Registry
@@ -333,11 +351,11 @@ func (s *session) paceWords() string {
 	return fmt.Sprintf(", up to %d at a time.", s.options.AtOnce)
 }
 
-// code is the exit code before the run: a photo held for the next day
-// is one not measured.
+// code is the exit code before the run: a photo held for the next day,
+// or for the next run by --limit, is one the next run goes on with.
 func (s *session) code() int {
-	if s.byDay > 0 {
-		return ExitFailed
+	if s.byDay > 0 || s.byLimit > 0 {
+		return ExitAgain
 	}
 	return ExitOK
 }
@@ -422,6 +440,9 @@ type counts struct {
 	sentAgain int
 	// unread are those of measured whose result is still to be read.
 	unread int
+	// forGood are those of notSent that the next run does not send by
+	// itself: a person should look at them first.
+	forGood int
 }
 
 // tally counts a run's photos by how they ended, and says each in words,
@@ -467,6 +488,9 @@ func (t *tally) take(event run.Event) string {
 		return "refused by the API: " + codeAndReason(event.Entry.Code, event.Entry.Reason)
 	case run.NotSent:
 		t.counts.notSent++
+		if !event.Again {
+			t.counts.forGood++
+		}
 		return "not sent: " + event.Reason
 	}
 
@@ -708,7 +732,7 @@ func codeAndReason(code, reason string) string {
 }
 
 // summarise says how the run ended, and returns its exit code.
-func summarise(env Env, base string, record *folder.Record, result run.Result, c counts) int {
+func summarise(env Env, base string, record *folder.Record, result run.Result, c counts, detached bool) int {
 	var parts []string
 	for _, part := range []struct {
 		n     int
@@ -726,15 +750,18 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 		}
 	}
 	head := "Done"
-	if result.Err != nil || result.Quota != nil {
+	switch {
+	case result.Err != nil || result.Quota != nil:
 		head = "So far"
+	case detached:
+		head = "Detached"
 	}
 	if len(parts) == 0 {
 		parts = []string{"none has ended"}
 	}
 	fmt.Fprintf(env.Stdout, "%s: %d sent; %s.\n", head, result.Sent, strings.Join(parts, ", "))
 
-	unsent, running := len(result.Unsent), len(result.Running)
+	unsent, running, waiting := len(result.Unsent), len(result.Running), len(result.Waiting)
 	switch {
 	case result.Quota != nil && unsent == 0:
 		fmt.Fprintf(env.Stdout, "The day's analyses are used up: %s The batch waits, its photos uploaded: run petiole measure again after midnight UTC, in %s, to start it, within a day of its making.\n",
@@ -748,6 +775,10 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 		fmt.Fprintf(env.Stdout, "Cancelled %s on the platform: %s.\n", plural(len(result.Cancelled), "the batch", "the batches"), strings.Join(result.Cancelled, ", "))
 	case result.Err != nil:
 		fmt.Fprintln(env.Stderr, "petiole measure:", stopWords(result.Err, base))
+	}
+	if waiting > 0 && result.Quota == nil {
+		fmt.Fprintf(env.Stdout, "%d %s in a batch that has not started, and runs nothing until the next run starts it: run `petiole measure` again within a day of its making, or it expires and its photos are sent again.\n",
+			waiting, plural(waiting, "photo waits", "photos wait"))
 	}
 	if (running > 0 && result.Quota == nil) || unsent > 0 {
 		var what []string
@@ -769,9 +800,23 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	}
 	fmt.Fprintf(env.Stdout, "What was sent is recorded in %s, so the next run sends only what is new.\n", record.Path())
 
-	if result.Err != nil || result.Quota != nil || unsent > 0 || running > 0 ||
-		c.failed > 0 || c.notSent > 0 || c.unread > 0 || c.notRun > 0 {
+	return exitOf(result, c, detached)
+}
+
+// exitOf is how a run ended, as its exit code says it. 1: a person
+// should look, at a photo the next run would not send by itself, at a
+// batch that stopped as its first photos could not be measured, or at
+// what stopped the run. 3: it is not finished, and running it again goes
+// on from here. 0: every photo sent has ended; detached, every photo is
+// sent and its batch started.
+func exitOf(result run.Result, c counts, detached bool) int {
+	interrupted := errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, run.ErrLost)
+	switch {
+	case result.Err != nil && !interrupted, c.forGood > 0, c.notRun > c.sentAgain:
 		return ExitFailed
+	case interrupted, result.Quota != nil, len(result.Unsent) > 0, len(result.Waiting) > 0, len(result.Running) > 0 && !detached,
+		c.failed > 0, c.notSent > 0, c.unread > 0, c.sentAgain > 0:
+		return ExitAgain
 	}
 
 	return ExitOK

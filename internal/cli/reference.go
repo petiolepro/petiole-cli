@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"reflect"
 	"strings"
 
 	"github.com/petiolepro/petiole-cli/internal/folder"
@@ -30,6 +31,30 @@ type Reference struct {
 	Environment []Variable     `json:"environment"`
 	Files       []FileRef      `json:"files"`
 	Table       TableReference `json:"table"`
+	Lines       LinesReference `json:"lines"`
+}
+
+// LinesReference is petiole measure --json: the version of its lines,
+// and each event with its fields.
+type LinesReference struct {
+	Schema  int       `json:"schema"`
+	Command string    `json:"command"`
+	Events  []LineRef `json:"events"`
+}
+
+// LineRef is an event of petiole measure --json.
+type LineRef struct {
+	Event  string     `json:"event"`
+	About  string     `json:"about"`
+	Fields []FieldRef `json:"fields"`
+}
+
+// FieldRef is a field of a line: its name, its JSON type, and whether a
+// line may leave it out.
+type FieldRef struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Optional bool   `json:"optional,omitempty"`
 }
 
 // CommandRef is a command in the reference.
@@ -85,6 +110,10 @@ func NewReference(version string) Reference {
 			{Path: path.Join(folder.OutOf("<workflow>"), folder.TableName), About: "the table of results of a workflow other than " + folder.LeafArea + ", written whole after every run: " + objectTableWords()},
 		},
 		Table: TableReference{Path: path.Join(folder.Out, folder.TableName), Columns: folder.Columns},
+		Lines: LinesReference{Schema: LinesSchema, Command: "petiole measure --json"},
+	}
+	for _, kind := range Lines {
+		reference.Lines.Events = append(reference.Lines.Events, LineRef{Event: kind.Event, About: kind.About, Fields: fieldsOf(reflect.TypeOf(kind.shape))})
 	}
 	for _, command := range Commands() {
 		set, _ := command.flagSet(io.Discard)
@@ -109,6 +138,46 @@ func NewReference(version string) Reference {
 	}
 
 	return reference
+}
+
+// fieldsOf are the JSON fields of a line's type, those of the types it
+// embeds among them, in their order.
+func fieldsOf(typ reflect.Type) []FieldRef {
+	var fields []FieldRef
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		if field.Anonymous {
+			fields = append(fields, fieldsOf(field.Type)...)
+			continue
+		}
+		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		fields = append(fields, FieldRef{Name: name, Type: jsonType(field.Type), Optional: strings.Contains(options, "omitempty")})
+	}
+
+	return fields
+}
+
+// jsonType is the JSON type a Go type is written as.
+func jsonType(typ reflect.Type) string {
+	switch typ.Kind() {
+	case reflect.Pointer:
+		return jsonType(typ.Elem())
+	case reflect.String:
+		return "string"
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Int, reflect.Int64:
+		return "integer"
+	case reflect.Float64:
+		return "number"
+	case reflect.Slice:
+		return "array"
+	}
+
+	return "object"
 }
 
 // WriteReference writes petiole's reference for the release version as

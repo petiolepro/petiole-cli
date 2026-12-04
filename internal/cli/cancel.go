@@ -92,7 +92,7 @@ func cancelBatches(ctx context.Context, env Env, workflow string, args []string)
 		}
 		s.record = record
 		cancelled += len(open)
-		code = max(code, s.cancel(ctx, open))
+		code = worse(code, s.cancel(ctx, open))
 	}
 	switch {
 	case batch != "" && !known:
@@ -160,7 +160,7 @@ func (s *session) cancel(ctx context.Context, ids []string) int {
 	switch {
 	case errors.Is(result.Err, context.Canceled):
 		fmt.Fprintln(env.Stdout, "Stopped following. The cancellation was asked for, and the platform ends the photos under way: petiole status says when each batch is cancelled.")
-		code = ExitFailed
+		code = ExitAgain
 	case result.Err != nil:
 		fmt.Fprintln(env.Stderr, "petiole cancel:", stopWords(result.Err, s.base))
 		code = ExitFailed

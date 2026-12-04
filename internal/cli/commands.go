@@ -48,8 +48,28 @@ type ExitCode struct {
 // ExitCodes are every command's.
 var ExitCodes = []ExitCode{
 	{ExitOK, "done"},
-	{ExitFailed, "it could not, and said why"},
+	{ExitFailed, "it could not, or a person should look at what it said"},
 	{ExitUsage, "the command line itself is wrong"},
+	{ExitAgain, "it is not finished: run it again, and it goes on from here"},
+}
+
+// worse is the exit code that says more is wrong: a person to look over
+// a run to go on, a run to go on over done.
+func worse(a, b int) int {
+	rank := func(code int) int {
+		switch code {
+		case ExitOK:
+			return 0
+		case ExitAgain:
+			return 1
+		}
+		return 2
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+
+	return a
 }
 
 // The variables of the environment that petiole reads, beside EnvAPI,
@@ -101,14 +121,17 @@ func Commands() []Command {
 			MaxArgs: 1,
 			Summary: "measure the photos of this folder, or of the one given",
 			Exits: []ExitCode{
-				{ExitOK, "every photo sent has ended, measured or not"},
-				{ExitFailed, "some photos failed, were not sent, still run, or their result could not be read; or it could not run, and said why"},
+				{ExitOK, "every photo sent has ended, measured or not; with --detach, every photo to send is sent, and its batch started"},
+				{ExitFailed, "a person should look: a photo that could not be read, or a batch the API refused; a batch that stopped as its first photos could not be measured, whose rest --again sends once they are checked; or it could not run, and said why"},
+				{ExitAgain, "not finished, and running it again goes on from here: stopped, the day's limit reached or --limit, photos still running or waiting in a batch not started, photos that failed or a result not read, which the next run sends or reads"},
 			},
 			define: func(set *flag.FlagSet) runner {
 				var o measureOptions
 				set.BoolVar(&o.dryRun, "dry-run", false, "check the folder and say what would be sent, and send nothing")
 				set.BoolVar(&o.plain, "plain", false, "a line a photo, even in a terminal")
 				set.BoolVar(&o.again, "again", false, "send again the photos a batch's stop kept from running")
+				set.BoolVar(&o.asJSON, "json", false, "write the run as JSON lines on stdout, an event a line and a last one with its outcome, and its words on stderr, for a script")
+				set.BoolVar(&o.detach, "detach", false, "send the photos, start their batches and leave, without following them: the next run follows them and reads their results")
 				set.IntVar(&o.limit, "limit", 0, "send at most `n` photos in this run")
 				set.IntVar(&o.dailyLimit, "daily-limit", 0, fmt.Sprintf("the organisation's batches may start `n` photos a day: %d unless it was raised, which a key cannot read", DefaultBatchDailyLimit))
 				workflow := workflowFlag(set)
@@ -125,7 +148,8 @@ func Commands() []Command {
 			Summary: "stop this folder's batches on the platform; the photos not\nyet run are not run, at no cost",
 			Exits: []ExitCode{
 				{ExitOK, "every batch asked for is cancelled, or had ended, and the table is written"},
-				{ExitFailed, "it stopped before the batches were cancelled, or could not cancel one, and said why"},
+				{ExitFailed, "it could not cancel a batch, and said why"},
+				{ExitAgain, "it stopped before the batches were cancelled: the platform goes on cancelling them, and running it again follows them"},
 			},
 			define: func(set *flag.FlagSet) runner {
 				workflow := set.String("workflow", "", "cancel the batches of workflow `id` alone, and not every workflow's")

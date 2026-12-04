@@ -26,6 +26,11 @@ const (
 	ExitFailed = 1
 	// ExitUsage: the command line itself is wrong.
 	ExitUsage = 2
+	// ExitAgain: it ran and is not finished, and running it again goes
+	// on from here: stopped, the day's limit reached, photos still
+	// running, results still to read. ExitFailed then means a person
+	// should look.
+	ExitAgain = 3
 
 	// EnvAPI is the variable that points the command at another origin
 	// than production, for a mock of the API in a test.

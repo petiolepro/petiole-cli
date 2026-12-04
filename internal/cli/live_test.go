@@ -172,7 +172,7 @@ func TestStoppingTheRunKeepsWhatWasMeasured(t *testing.T) {
 		t.Fatalf("the last frame is:\n%s", last)
 	}
 
-	if code != ExitFailed {
+	if code != ExitAgain {
 		t.Fatalf("exit %d:\n%s", code, b.output())
 	}
 	b.screen.fitted()

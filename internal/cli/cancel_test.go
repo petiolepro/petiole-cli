@@ -26,7 +26,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 		stop()
 	}()
 	b.measureCode = b.measure(ctx)
-	b.expect(ExitFailed, "Stopped.")
+	b.expect(ExitAgain, "Stopped.")
 
 	// A run stopped may leave measured photos whose results it had not
 	// read yet; how many depends on when it stopped. Five are made so,
@@ -128,7 +128,7 @@ func TestABatchNotStartedIsCancelledAtOnce(t *testing.T) {
 	b.photos(3, "")
 	b.api.do(func(f *fakeAPI) { f.batchQuota = 0 })
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitFailed, "The day's analyses are used up")
+	b.expect(ExitAgain, "The day's analyses are used up")
 
 	b.measureCode = b.command(context.Background(), "cancel")
 
@@ -211,7 +211,7 @@ func TestTheLiveViewCancelsOnCTwice(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.paused, f.pauseAfter = false, 0 })
 
 	b.measureCode = <-exit
-	b.expect(ExitFailed, "Cancelled the batch on the platform: bat_", "not run", "The next run sends again the photos that failed or were not sent.")
+	b.expect(ExitAgain, "Cancelled the batch on the platform: bat_", "not run", "The next run sends again the photos that failed or were not sent.")
 	if got := b.api.batchStatuses(); len(got) != 1 || got[0] != "cancelled" {
 		t.Errorf("the batches are %v", got)
 	}

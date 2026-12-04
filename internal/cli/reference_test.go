@@ -39,7 +39,7 @@ func TestHelpForACommand(t *testing.T) {
 	if code := f.run("help", "measure"); code != ExitOK {
 		t.Fatalf("help measure: exit %d\n%s", code, f.output())
 	}
-	for _, want := range []string{"Usage: petiole measure [--again] [--daily-limit n] [--dry-run] [--limit n] [--plain] [--workflow id] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n", `(default "leaf_area_v1")`} {
+	for _, want := range []string{"Usage: petiole measure [--again] [--daily-limit n] [--detach] [--dry-run] [--json] [--limit n] [--plain] [--workflow id] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n", `(default "leaf_area_v1")`} {
 		if !strings.Contains(f.stdout.String(), want) {
 			t.Errorf("help measure lacks %q:\n%s", want, f.stdout.String())
 		}
@@ -136,7 +136,7 @@ func TestTheReferenceHasEveryExitCodeAndVariable(t *testing.T) {
 	for _, exit := range ref.ExitCodes {
 		codes = append(codes, exit.Code)
 	}
-	if !slices.Equal(codes, []int{ExitOK, ExitFailed, ExitUsage}) {
+	if !slices.Equal(codes, []int{ExitOK, ExitFailed, ExitUsage, ExitAgain}) {
 		t.Errorf("the exit codes are %v", codes)
 	}
 	var variables []string

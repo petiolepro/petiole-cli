@@ -100,8 +100,8 @@ func TestARunAskedToEndStopsAndKeepsWhatWasSent(t *testing.T) {
 				t.Fatalf("petiole measure went on after %s:\n%s%s", signal, stdout.String(), stderr.String())
 			}
 
-			if code := command.ProcessState.ExitCode(); code != cli.ExitFailed {
-				t.Errorf("exit %d, want %d: a run cut off by the signal itself has no exit code", code, cli.ExitFailed)
+			if code := command.ProcessState.ExitCode(); code != cli.ExitAgain {
+				t.Errorf("exit %d, want %d: a run stopped by a signal is one to run again", code, cli.ExitAgain)
 			}
 			for _, line := range []string{"Stopped.", "1 analysis goes on running on the platform: run `petiole measure` again", "results.csv: 0 photos measured"} {
 				if !strings.Contains(stdout.String(), line) {

@@ -95,7 +95,7 @@ func (r *runner) batchesBusy() bool {
 		return true
 	}
 	for _, job := range r.jobs {
-		if job.stage != stageDone && !(r.stopped && job.stage < stageFollow) {
+		if job.stage != stageDone && !(r.stopped && job.stage < stageFollow) && !(r.opts.Detach && job.stage == stageFollow) {
 			return true
 		}
 	}
@@ -197,7 +197,7 @@ func (r *runner) makeBatch(ctx context.Context, job *batchJob) {
 		return
 	case errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500:
 		for _, send := range job.photos {
-			r.notSent(send.Rel, "the batch was refused: "+explain(apiErr))
+			r.notSent(send.Rel, apiErr.Code, "the batch was refused: "+explain(apiErr), false)
 		}
 		job.stage = stageDone
 		return
@@ -318,9 +318,9 @@ func (r *runner) tookPut(o putOutcome) {
 	var unread readError
 	switch {
 	case o.changed:
-		r.notSent(rel, "changed since it was put in its batch; the next run sends it again")
+		r.notSent(rel, folder.CodeNotSent, "changed since it was put in its batch; the next run sends it again", true)
 	case errors.As(o.err, &unread):
-		r.notSent(rel, "could not be read: "+unread.Error())
+		r.notSent(rel, folder.CodeUnreadable, "could not be read: "+unread.Error(), false)
 	case o.err != nil:
 		// Put again on the next pass, if there is one.
 	case entry != nil && entry.Batch == o.job.id:
@@ -449,7 +449,7 @@ func (r *runner) expired(job *batchJob) {
 	}
 	r.save()
 	for _, send := range job.photos {
-		r.notSent(send.Rel, "its batch expired before it started; the next run sends it again")
+		r.notSent(send.Rel, api.CodeBatchExpired, "its batch expired before it started; the next run sends it again", true)
 	}
 	job.stage = stageDone
 }
@@ -458,6 +458,9 @@ func (r *runner) expired(job *batchJob) {
 // moved on: the photos that ended are recorded and reported, and those
 // measured have their results read.
 func (r *runner) followBatches(ctx context.Context) {
+	if r.opts.Detach {
+		return
+	}
 	for _, job := range r.jobs {
 		if job.stage != stageFollow || r.result.Err != nil {
 			continue

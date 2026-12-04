@@ -246,7 +246,7 @@ func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed,
+	b.expect(ExitAgain,
 		"no-pad.jpg  not measured: Why: no_markers (no_markers)",
 		"failed.jpg  failed: Why: model_unavailable (model_unavailable); the next run sends it again",
 		"refused.jpg  refused by the API: The image is of no type the API knows, and leaf_area_v1 takes image/jpeg, image/png (image_type_not_allowed)",
@@ -257,7 +257,7 @@ func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
 	b.photo("changed.jpg", "changed")
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed, "2  photos to send", "1  measured before", "2  not measured before, and not sent again: the same photo would end the same way", "Done: 2 sent; 1 measured, 1 failed.")
+	b.expect(ExitAgain, "2  photos to send", "1  measured before", "2  not measured before, and not sent again: the same photo would end the same way", "Done: 2 sent; 1 measured, 1 failed.")
 	made := b.api.madeFor()
 	if made["changed.jpg"] != 2 || made["failed.jpg"] != 2 || made["measured.jpg"] != 1 || made["no-pad.jpg"] != 1 || made["refused.jpg"] != 0 {
 		t.Fatalf("analyses made of each photo: %v", made)
@@ -278,7 +278,7 @@ func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed,
+	b.expect(ExitAgain,
 		"10  photos to send",
 		"this key has made 496 of the 500 analyses a day it may make (the platform's default), so 4 are left.",
 		"6 photos wait for a run after midnight UTC, in ",
@@ -289,7 +289,8 @@ func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.quota = 2000 })
 	b.measureCode = b.measure(context.Background(), "--daily-limit", "2000", "--limit", "5")
 
-	b.expect(ExitOK, "6  photos to send", "1 photo waits for the next run, as --limit says.", "Done: 5 sent; 5 measured.")
+	// What --limit holds, the next run sends: a run to go on with.
+	b.expect(ExitAgain, "6  photos to send", "1 photo waits for the next run, as --limit says.", "Done: 5 sent; 5 measured.")
 }
 
 func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
@@ -305,7 +306,7 @@ func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed, "So far: 3 sent; 3 measured.", "The day's analyses are used up: The organisation has made its analyses of today, UTC. 7 photos were not sent; run again after midnight UTC")
+	b.expect(ExitAgain, "So far: 3 sent; 3 measured.", "The day's analyses are used up: The organisation has made its analyses of today, UTC. 7 photos were not sent; run again after midnight UTC")
 	if len(b.api.madeFor()) != 3 || len(b.record().Photos) != 3 {
 		t.Fatalf("%d analyses made, %d recorded", len(b.api.madeFor()), len(b.record().Photos))
 	}
@@ -354,7 +355,7 @@ func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 
 	b.measureCode = b.measure(ctx)
 
-	b.expect(ExitFailed, "Stopped.", "8 analyses go on running on the platform, and 4 photos were not sent: run `petiole measure` again")
+	b.expect(ExitAgain, "Stopped.", "8 analyses go on running on the platform, and 4 photos were not sent: run `petiole measure` again")
 	if running := 0; true {
 		for _, entry := range b.record().Photos {
 			if entry.Running() {
@@ -653,7 +654,7 @@ func TestAResultThatCannotBeReadIsReadByTheNextRun(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitFailed, "IMG_1.jpg  measured; the result could not be read: 500", "The next run reads the 1 result not read now.",
+	b.expect(ExitAgain, "IMG_1.jpg  measured; the result could not be read: 500", "The next run reads the 1 result not read now.",
 		"results.csv: 0 photos measured, 0 leaves; 1 not measured: 1 result_not_read.")
 
 	b.api.server.Config.Handler = http.HandlerFunc(b.api.serve)
