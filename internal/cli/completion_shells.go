@@ -12,7 +12,8 @@ import (
 // the API, and run no word they complete.
 
 // writeBash writes the script for bash 3.2 and later, the bash of macOS
-// among them, without the bash-completion package.
+// among them, without the bash-completion package. Its functions end with
+// status 0 and stop no shell under set -e.
 func writeBash(w io.Writer, c completed) {
 	fmt.Fprintf(w, `# bash completion for petiole, written by petiole %s.
 # Homebrew installs it. Otherwise, to complete petiole on Tab, add this
@@ -23,7 +24,9 @@ func writeBash(w io.Writer, c completed) {
 _petiole_offer() {
     local word
     for word; do
-        [[ $word == "$cur"* ]] && COMPREPLY+=("$word")
+        if [[ $word == "$cur"* ]]; then
+            COMPREPLY+=("$word")
+        fi
     done
 }
 
@@ -32,14 +35,18 @@ _petiole_offer() {
 _petiole_workflows() {
     local id
     while IFS= read -r id; do
-        [[ $id == "$cur"* ]] && COMPREPLY+=("$id")
+        if [[ $id == "$cur"* ]]; then
+            COMPREPLY+=("$id")
+        fi
     done < <(petiole completion --workflows 2>/dev/null)
 }
 
 # _petiole_paths [-d]: the files and folders, or the folders alone.
 _petiole_paths() {
     local path
-    type compopt >/dev/null 2>&1 && compopt -o filenames 2>/dev/null
+    if type compopt >/dev/null 2>&1; then
+        compopt -o filenames 2>/dev/null || true
+    fi
     while IFS= read -r path; do
         COMPREPLY+=("$path")
     done < <(compgen "${1:--f}" -- "$cur")
@@ -58,8 +65,8 @@ _petiole_given() {
         fi
         case $word in
         --)
-            ((given += COMP_CWORD - j - 1))
-            return
+            given=$((given + COMP_CWORD - j - 1))
+            return 0
             ;;
         =)
             skip=1
@@ -68,11 +75,13 @@ _petiole_given() {
             word=${word#-}
             word=${word#-}
             for flag; do
-                [[ $word == "$flag" && ${COMP_WORDS[j+1]} != = ]] && skip=1
+                if [[ $word == "$flag" && ${COMP_WORDS[j+1]} != = ]]; then
+                    skip=1
+                fi
             done
             ;;
         *)
-            ((given++))
+            given=$((given + 1))
             ;;
         esac
     done
@@ -94,7 +103,7 @@ _petiole() {
     fi
     if ((COMP_CWORD == 1)) && [[ $cur != -* ]]; then
         _petiole_offer %s
-        return
+        return 0
     fi
     case $command in
 `, c.version, strings.Join(c.names(), " "))
@@ -112,9 +121,9 @@ _petiole() {
 			if !f.takes() {
 				continue
 			}
-			action := "return"
+			action := "return 0"
 			if f.workflow {
-				action = "_petiole_workflows; return"
+				action = "_petiole_workflows; return 0"
 			}
 			cases = append(cases, fmt.Sprintf("        --%[1]s|-%[1]s) %s ;;\n", f.name, action))
 		}
@@ -126,11 +135,11 @@ _petiole() {
 			for _, f := range command.flags {
 				flags = append(flags, "--"+f.name)
 			}
-			fmt.Fprintf(w, "        if [[ $cur == -* ]]; then\n            _petiole_offer %s\n            return\n        fi\n", strings.Join(flags, " "))
+			fmt.Fprintf(w, "        if [[ $cur == -* ]]; then\n            _petiole_offer %s\n            return 0\n        fi\n", strings.Join(flags, " "))
 		}
 		if command.complete != completeNothing {
 			fmt.Fprintf(w, "        %s\n", strings.Join(append([]string{"_petiole_given"}, command.valueFlags()...), " "))
-			fmt.Fprintf(w, "        ((given < %d)) || return\n", command.most)
+			fmt.Fprintf(w, "        ((given < %d)) || return 0\n", command.most)
 			switch command.complete {
 			case completePaths:
 				fmt.Fprintln(w, "        _petiole_paths")
@@ -145,6 +154,7 @@ _petiole() {
 		fmt.Fprintln(w, "        ;;")
 	}
 	fmt.Fprint(w, `    esac
+    return 0
 }
 
 complete -F _petiole petiole

@@ -154,7 +154,10 @@ func TestBashCompletesPetiole(t *testing.T) {
 		t.Skip("no bash, or Windows'")
 	}
 	dir := installed(t)
-	script := `eval "$(petiole completion bash)"
+	// Under set -e, as GitHub runs a step, a function of the script that
+	// ends with a failing status stops the shell, and the cases after it.
+	script := `set -e
+eval "$(petiole completion bash)"
 comp() {
     local line="$*"
     COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMPREPLY=()
