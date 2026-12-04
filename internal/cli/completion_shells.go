@@ -389,109 +389,114 @@ Register-ArgumentCompleter -Native -CommandName 'petiole', 'petiole.exe' -Script
 	}
 	fmt.Fprint(w, `    }
 
-    $words = @($commandAst.CommandElements |
-        Where-Object { $_.Extent.EndOffset -lt $cursorPosition } |
-        ForEach-Object { $_.Extent.Text })
-    # A flag first is petiole alone's.
-    $command = ''
-    if ($words.Count -gt 1 -and -not $words[1].StartsWith('-')) {
-        $command = $words[1]
-    }
-    if ($words.Count -eq 1 -and -not $wordToComplete.StartsWith('-')) {
-        foreach ($name in $commands.Keys) {
-            if ($name -ne '' -and $name.StartsWith($wordToComplete)) {
-                [System.Management.Automation.CompletionResult]::new($name, $name, 'Command', $commands[$name].Summary)
+    $results = @(& {
+        $words = @($commandAst.CommandElements |
+            Where-Object { $_.Extent.EndOffset -lt $cursorPosition } |
+            ForEach-Object { $_.Extent.Text })
+        # A flag first is petiole alone's.
+        $command = ''
+        if ($words.Count -gt 1 -and -not $words[1].StartsWith('-')) {
+            $command = $words[1]
+        }
+        if ($words.Count -eq 1 -and -not $wordToComplete.StartsWith('-')) {
+            foreach ($name in $commands.Keys) {
+                if ($name -ne '' -and $name.StartsWith($wordToComplete)) {
+                    [System.Management.Automation.CompletionResult]::new($name, $name, 'Command', $commands[$name].Summary)
+                }
+            }
+            return
+        }
+        $spec = $commands[$command]
+        if ($null -eq $spec) {
+            return
+        }
+
+        # A flag's value: --flag=value in one word, or the word after --flag.
+        $flag = $null
+        $prefix = ''
+        $value = $wordToComplete
+        if ($wordToComplete -match '^--?([^=]+)=(.*)$') {
+            $flag = $Matches[1]
+            $value = $Matches[2]
+            $prefix = $wordToComplete.Substring(0, $wordToComplete.Length - $value.Length)
+        } elseif ($words.Count -gt 1 -and $words[-1] -match '^--?([^=]+)$') {
+            $flag = $Matches[1]
+        }
+        if ($null -ne $flag -and $spec.Flags.Contains($flag) -and $spec.Flags[$flag][0] -ne '') {
+            if ($spec.Flags[$flag][0] -eq 'workflow') {
+                foreach ($id in @(petiole completion --workflows 2>$null)) {
+                    if ($id.StartsWith($value)) {
+                        [System.Management.Automation.CompletionResult]::new($prefix + $id, $id, 'ParameterValue', $id)
+                    }
+                }
+            }
+            return
+        }
+
+        if ($wordToComplete.StartsWith('-')) {
+            foreach ($name in $spec.Flags.Keys) {
+                $text = '--' + $name
+                if ($text.StartsWith($wordToComplete)) {
+                    [System.Management.Automation.CompletionResult]::new($text, $text, 'ParameterName', $spec.Flags[$name][1])
+                }
+            }
+            return
+        }
+
+        # How many arguments the command has, beside its flags and their values.
+        $given = 0
+        $skip = $false
+        $rest = $false
+        for ($i = 2; $i -lt $words.Count; $i++) {
+            $word = $words[$i]
+            if ($rest) {
+                $given++
+            } elseif ($skip) {
+                $skip = $false
+            } elseif ($word -eq '--') {
+                $rest = $true
+            } elseif ($word.StartsWith('-')) {
+                $name = $word -replace '^--?', ''
+                if (-not $name.Contains('=') -and $spec.Flags.Contains($name) -and $spec.Flags[$name][0] -ne '') {
+                    $skip = $true
+                }
+            } else {
+                $given++
             }
         }
-        return
-    }
-    $spec = $commands[$command]
-    if ($null -eq $spec) {
-        return
-    }
-
-    # A flag's value: --flag=value in one word, or the word after --flag.
-    $flag = $null
-    $prefix = ''
-    $value = $wordToComplete
-    if ($wordToComplete -match '^--?([^=]+)=(.*)$') {
-        $flag = $Matches[1]
-        $value = $Matches[2]
-        $prefix = $wordToComplete.Substring(0, $wordToComplete.Length - $value.Length)
-    } elseif ($words.Count -gt 1 -and $words[-1] -match '^--?([^=]+)$') {
-        $flag = $Matches[1]
-    }
-    if ($null -ne $flag -and $spec.Flags.Contains($flag) -and $spec.Flags[$flag][0] -ne '') {
-        if ($spec.Flags[$flag][0] -eq 'workflow') {
-            foreach ($id in @(petiole completion --workflows 2>$null)) {
-                if ($id.StartsWith($value)) {
-                    [System.Management.Automation.CompletionResult]::new($prefix + $id, $id, 'ParameterValue', $id)
+        if ($command -eq '' -or $given -ge $spec.Most) {
+            return
+        }
+        switch ($spec.Arguments) {
+            'paths' {
+                [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
+            }
+            'folders' {
+                [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) |
+                    Where-Object { $_.ResultType -eq 'ProviderContainer' }
+            }
+            'workflows' {
+                foreach ($id in @(petiole completion --workflows 2>$null)) {
+                    if ($id.StartsWith($wordToComplete)) {
+                        [System.Management.Automation.CompletionResult]::new($id, $id, 'ParameterValue', $id)
+                    }
+                }
+            }
+            'words' {
+                foreach ($word in $spec.Words) {
+                    if ($word.StartsWith($wordToComplete)) {
+                        [System.Management.Automation.CompletionResult]::new($word, $word, 'ParameterValue', $word)
+                    }
                 }
             }
         }
-        # Nothing, and not the files that PowerShell offers when nothing
-        # is returned.
+    })
+    # With no result, PowerShell offers the files; an empty word alone says
+    # there is nothing to complete. Given beside a result, it would void it.
+    if ($results.Count -gt 0) {
+        $results
+    } else {
         ''
-        return
-    }
-
-    if ($wordToComplete.StartsWith('-')) {
-        foreach ($name in $spec.Flags.Keys) {
-            $text = '--' + $name
-            if ($text.StartsWith($wordToComplete)) {
-                [System.Management.Automation.CompletionResult]::new($text, $text, 'ParameterName', $spec.Flags[$name][1])
-            }
-        }
-        return
-    }
-
-    # How many arguments the command has, beside its flags and their values.
-    $given = 0
-    $skip = $false
-    $rest = $false
-    for ($i = 2; $i -lt $words.Count; $i++) {
-        $word = $words[$i]
-        if ($rest) {
-            $given++
-        } elseif ($skip) {
-            $skip = $false
-        } elseif ($word -eq '--') {
-            $rest = $true
-        } elseif ($word.StartsWith('-')) {
-            $name = $word -replace '^--?', ''
-            if (-not $name.Contains('=') -and $spec.Flags.Contains($name) -and $spec.Flags[$name][0] -ne '') {
-                $skip = $true
-            }
-        } else {
-            $given++
-        }
-    }
-    if ($command -eq '' -or $given -ge $spec.Most) {
-        ''
-        return
-    }
-    switch ($spec.Arguments) {
-        'paths' {
-            [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
-        }
-        'folders' {
-            [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) |
-                Where-Object { $_.ResultType -eq 'ProviderContainer' }
-        }
-        'workflows' {
-            foreach ($id in @(petiole completion --workflows 2>$null)) {
-                if ($id.StartsWith($wordToComplete)) {
-                    [System.Management.Automation.CompletionResult]::new($id, $id, 'ParameterValue', $id)
-                }
-            }
-        }
-        'words' {
-            foreach ($word in $spec.Words) {
-                if ($word.StartsWith($wordToComplete)) {
-                    [System.Management.Automation.CompletionResult]::new($word, $word, 'ParameterValue', $word)
-                }
-            }
-        }
     }
 }
 `)

@@ -323,8 +323,16 @@ func TestPowerShellCompletesPetiole(t *testing.T) {
 	script := `$ErrorActionPreference = 'Stop'
 petiole completion powershell | Out-String | Invoke-Expression
 foreach ($line in @(` + strings.Join(quoted, ", ") + `)) {
-    $result = TabExpansion2 -inputScript $line -cursorColumn $line.Length
-    $line + ' -> ' + ((@($result.CompletionMatches) | ForEach-Object { $_.CompletionText }) -join ',')
+    try {
+        $result = TabExpansion2 -inputScript $line -cursorColumn $line.Length
+        $texts = @($result.CompletionMatches | ForEach-Object { $_.CompletionText })
+    } catch {
+        # The empty word the script gives alone, for nothing to complete,
+        # is refused here; at the keyboard nothing is completed.
+        if ($_.Exception.Message -notmatch '"completionText" is null') { throw }
+        $texts = @()
+    }
+    $line + ' -> ' + ($texts -join ',')
 }
 `
 	// A path is completed as PowerShell writes one: quoted when it has a
