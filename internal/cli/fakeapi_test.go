@@ -54,8 +54,10 @@ type fakeAPI struct {
 	maxRunning int
 	// noList answers the list with 404, as an API without it.
 	noList bool
-	// withoutLeafArea lists calibration_v1 alone.
+	// withoutLeafArea lists calibration_v1 alone, and greenness adds
+	// leaf_greenness_v1.
 	withoutLeafArea bool
+	greenness       bool
 	// version is the leaf area's measurement live now; an analysis
 	// keeps the one live when it was made, and its result names it.
 	version string
@@ -126,12 +128,16 @@ var aPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":1,"objec
 
 // fakeTakes are the workflows the fake takes analyses of, with the
 // object a photo of each holds when no outcome says otherwise.
-var fakeTakes = map[string]json.RawMessage{folder.LeafArea: aLeaf, "image_quality_v1": aPhoto}
+var fakeTakes = map[string]json.RawMessage{folder.LeafArea: aLeaf, "image_quality_v1": aPhoto, "leaf_greenness_v1": aGreenLeaf}
 
 // aLeaf is the leaf of a photo with no outcome of its own: a square in
 // the middle of it, of 10 cm2.
 var aLeaf = json.RawMessage(`{"objectType":"leaf","objectTypeVersion":2,"objectId":"leaf_1","properties":{"area_cm2":10,"perimeter_cm":12.6,"confidence":0.9,` +
 	`"bbox":{"x":0.4,"y":0.4,"width":0.2,"height":0.2},"polygons":[[{"x":0.4,"y":0.4},{"x":0.6,"y":0.4},{"x":0.6,"y":0.6},{"x":0.4,"y":0.6}]]}}`)
+
+// aGreenLeaf is a leaf of the greenness, version 3, its colours corrected.
+var aGreenLeaf = json.RawMessage(`{"objectType":"leaf","objectTypeVersion":3,"objectId":"leaf_1","properties":{"area_cm2":10,"perimeter_cm":12.6,"confidence":0.9,` +
+	`"dgci":0.5,"color_correction":"white_black"}}`)
 
 type fakeAnalysis struct {
 	id, file, ends string
@@ -210,6 +216,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		leafArea := `,{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf"],"algorithmVersion":"` + f.version + `"}`
 		if f.withoutLeafArea {
 			leafArea = ""
+		}
+		if f.greenness {
+			leafArea += `,{"id":"leaf_greenness_v1","object":"workflow","name":"Leaf greenness","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf","color_reference"],"algorithmVersion":"` + f.version + `"}`
 		}
 		w.Write([]byte(`{"object":"list","data":[` +
 			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1000,"requiresCalibrationPad":true},"objectTypes":["calibration_pad"],"algorithmVersion":"1.0.0"},` +

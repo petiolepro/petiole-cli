@@ -1,0 +1,110 @@
+{
+ "plot 1/IMG_0001.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "leaf",
+    "objectTypeVersion": 3,
+    "objectId": "leaf_1",
+    "properties": {
+     "area_cm2": 12,
+     "perimeter_cm": 13.86,
+     "confidence": 0.97,
+     "dgci": 0.481,
+     "color_correction": "white_black"
+    }
+   },
+   {
+    "objectType": "leaf",
+    "objectTypeVersion": 3,
+    "objectId": "leaf_2",
+    "properties": {
+     "area_cm2": 48,
+     "perimeter_cm": 27.71,
+     "confidence": 0.91,
+     "dgci": 0.612,
+     "color_correction": "white_black"
+    }
+   },
+   {
+    "objectType": "color_reference",
+    "objectTypeVersion": 1,
+    "objectId": "color_reference",
+    "properties": {
+     "design": "ring-orig-gd",
+     "model": "white_black",
+     "verdict": "usable",
+     "reasons": []
+    }
+   }
+  ]
+ },
+ "plot 1/IMG_0002.jpg": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "leaf",
+    "objectTypeVersion": 3,
+    "objectId": "leaf_1",
+    "properties": {
+     "area_cm2": 72,
+     "perimeter_cm": 34.64,
+     "confidence": 0.95,
+     "dgci": 0.534,
+     "color_correction": "white_black"
+    }
+   },
+   {
+    "objectType": "color_reference",
+    "objectTypeVersion": 1,
+    "objectId": "color_reference",
+    "properties": {
+     "design": "ring-orig-gd",
+     "model": "white_black",
+     "verdict": "usable",
+     "reasons": []
+    }
+   }
+  ]
+ },
+ "plot 2/IMG_0003.png": {
+  "status": "succeeded",
+  "objects": [
+   {
+    "objectType": "leaf",
+    "objectTypeVersion": 3,
+    "objectId": "leaf_1",
+    "properties": {
+     "area_cm2": 30,
+     "perimeter_cm": 21.91,
+     "confidence": 0.88,
+     "dgci": 0.402,
+     "color_correction": "none"
+    }
+   },
+   {
+    "objectType": "color_reference",
+    "objectTypeVersion": 1,
+    "objectId": "color_reference",
+    "properties": {
+     "design": "ring-orig-gd",
+     "model": "none",
+     "verdict": "retake",
+     "reasons": [
+      "white_clipped"
+     ]
+    }
+   }
+  ]
+ },
+ "plot 2/IMG_0004.jpg": {
+  "status": "cancelled",
+  "code": "no_markers",
+  "reason": "The photo does not show the calibration pad."
+ },
+ "plot 2/IMG_0005.jpg": {
+  "status": "cancelled",
+  "code": "no_detections",
+  "reason": "No leaves detected."
+ }
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -546,7 +547,10 @@ func leafWords(areas []*float64) string {
 }
 
 // objectWords says what a workflow other than the leaf area found on a
-// photo. Leaves are said as the leaf area's are. An object with a
+// photo. Leaves are said as the leaf area's are, with their greenness
+// when they carry it: "measured: 1 leaf, 42.7 cm², DGCI 0.53", and
+// "(colours not corrected)" when they say so; the verdict of the colour
+// they were corrected by is then left to the table. An object with a
 // verdict says it and its reasons, "checked: retake (blurred,
 // pad_missing)", each named by its type when there are more. Any other
 // is said by its type: "measured: 1 tray, 96 tray cells".
@@ -559,15 +563,23 @@ func objectWords(objects []folder.Object, registry api.Registry) string {
 	var types []string
 	counts := map[string]int{}
 	var areas []*float64
+	var greenness []float64
+	uncorrected := false
 	for _, object := range objects {
 		if counts[object.Type] == 0 {
 			types = append(types, object.Type)
 		}
 		counts[object.Type]++
 		if object.Type == api.LeafObject {
-			var area *float64
+			var area, dgci *float64
 			json.Unmarshal(object.Properties["area_cm2"], &area)
 			areas = append(areas, area)
+			if json.Unmarshal(object.Properties[api.LeafDGCI], &dgci) == nil && dgci != nil {
+				greenness = append(greenness, *dgci)
+			}
+			if folder.Text(object.Properties[folder.ColourCorrection]) == folder.NotCorrected {
+				uncorrected = true
+			}
 		}
 		if words := folder.Text(object.Properties["verdict"]); words != "" {
 			if reasons := folder.Texts(object.Properties["reasons"]); len(reasons) > 0 {
@@ -575,6 +587,13 @@ func objectWords(objects []folder.Object, registry api.Registry) string {
 			}
 			verdicts = append(verdicts, verdict{object.Type, words})
 		}
+	}
+	if len(greenness) > 0 {
+		words := leafWords(areas) + ", DGCI " + dgciWords(greenness)
+		if uncorrected {
+			words += " (colours not corrected)"
+		}
+		return words
 	}
 	switch {
 	case len(verdicts) == 1:
@@ -596,15 +615,33 @@ func objectWords(objects []folder.Object, registry api.Registry) string {
 	return "measured: " + strings.Join(each, ", ")
 }
 
+// dgciWords says leaves' greenness to two places: one, or the least to
+// the most.
+func dgciWords(values []float64) string {
+	least, most := slices.Min(values), slices.Max(values)
+	words := strconv.FormatFloat(least, 'f', 2, 64)
+	if to := strconv.FormatFloat(most, 'f', 2, 64); to != words {
+		words += " to " + to
+	}
+
+	return words
+}
+
 // tableWords is the run's last line: the table, how many photos were
-// measured, with their leaves, their objects or their objects' verdicts;
-// how many not, and why.
+// measured, with their leaves, their objects or their objects' verdicts,
+// and those whose colours were not corrected; how many not, and why.
 func tableWords(summary folder.Summary, registry api.Registry) string {
 	photos := fmt.Sprintf("%s: %d %s", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"))
 	var text string
 	switch {
 	case summary.Objects == nil:
 		text = fmt.Sprintf("%s measured, %d %s", photos, summary.Leaves, plural(summary.Leaves, "leaf", "leaves"))
+	case summary.Objects[api.LeafObject] > 0:
+		leaves := summary.Objects[api.LeafObject]
+		text = fmt.Sprintf("%s measured, %d %s", photos, leaves, plural(leaves, "leaf", "leaves"))
+		if summary.NotCorrected > 0 {
+			text += fmt.Sprintf(", %d with colours not corrected", summary.NotCorrected)
+		}
 	case len(summary.Verdicts) > 0:
 		text = photos + " checked: " + verdictWords(summary.Verdicts, registry)
 	default:

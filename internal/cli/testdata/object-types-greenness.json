@@ -1,0 +1,353 @@
+{
+ "version": 1,
+ "standardProperties": [
+  "mask",
+  "cutout"
+ ],
+ "propertyTemplates": {
+  "bbox": {
+   "label": "Bounding box",
+   "type": "geometry_bbox",
+   "valueShape": "{\"x\": number, \"y\": number, \"width\": number, \"height\": number, \"unit\": \"pixel\" | \"normalized\"}"
+  },
+  "polygon": {
+   "label": "Polygon",
+   "type": "geometry_polygon",
+   "valueShape": "[{\"x\": number, \"y\": number}, ...]"
+  },
+  "polygons": {
+   "label": "Outline",
+   "type": "geometry_multipolygon",
+   "valueShape": "[[{\"x\": number, \"y\": number}, ...], ...]: one polygon per part, the largest first, x and y as fractions of the frame's width and height"
+  },
+  "mask": {
+   "label": "Mask",
+   "type": "media_mask",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/tiff"
+   ]
+  },
+  "cutout": {
+   "label": "Cutout",
+   "type": "media_image",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/jpeg",
+    "image/avif"
+   ]
+  }
+ },
+ "objectTypes": {
+  "leaf": {
+   "label": "Leaf",
+   "pluralLabel": "Leaves",
+   "description": "A detected or measured individual leaf object.",
+   "version": 3,
+   "includeProperties": [
+    "bbox",
+    "polygons"
+   ],
+   "properties": {
+    "area_cm2": {
+     "label": "Area",
+     "type": "number",
+     "unit": "cm2"
+    },
+    "perimeter_cm": {
+     "label": "Perimeter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "confidence": {
+     "label": "Detection confidence",
+     "type": "percentage",
+     "unit": "ratio"
+    },
+    "dgci": {
+     "label": "DGCI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "color_correction": {
+     "label": "Colour correction",
+     "type": "string",
+     "since": 3,
+     "allowedValues": [
+      "white_black",
+      "white",
+      "none"
+     ],
+     "valueWords": {
+      "white_black": {
+       "label": "Corrected by the pad's white and black"
+      },
+      "white": {
+       "label": "Corrected by the pad's white alone",
+       "hint": "The black of the pad's markers could not be read."
+      },
+      "none": {
+       "label": "Not corrected",
+       "hint": "The pad's white could not be used."
+      }
+     }
+    }
+   }
+  },
+  "calibration_pad": {
+   "label": "Calibration pad",
+   "pluralLabel": "Calibration pads",
+   "description": "The calibration pad in a photo: the markers found on it, the scale it gives, the camera's tilt estimated from it, how well the markers fit, its share of the frame, and whether a measurement can trust it.",
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "markers_found": {
+     "label": "Markers found",
+     "type": "integer",
+     "required": true,
+     "min": 4
+    },
+    "marker_ids": {
+     "label": "Markers",
+     "type": "integer_list",
+     "required": true,
+     "min": 1
+    },
+    "scale_px_per_cm": {
+     "label": "Scale",
+     "type": "number",
+     "unit": "px/cm",
+     "required": true,
+     "min": 0
+    },
+    "tilt_deg": {
+     "label": "Tilt (estimated)",
+     "type": "number",
+     "unit": "degree",
+     "required": true,
+     "min": 0,
+     "max": 90
+    },
+    "reprojection_error_px": {
+     "label": "Marker fit error",
+     "type": "number",
+     "unit": "px",
+     "required": true,
+     "min": 0
+    },
+    "coverage": {
+     "label": "Share of the frame",
+     "type": "percentage",
+     "unit": "ratio"
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "calibrated",
+      "retake"
+     ]
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "tilted"
+     ]
+    }
+   }
+  },
+  "photo": {
+   "label": "Photo",
+   "pluralLabel": "Photos",
+   "description": "A photo as a whole: how sharp, how exposed and how large it is, whether the calibration pad and a plant are in it, and whether it can be measured.",
+   "properties": {
+    "sharpness": {
+     "label": "Sharpness",
+     "type": "number",
+     "required": true,
+     "min": 0
+    },
+    "mean_luminance": {
+     "label": "Brightness",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_shadows": {
+     "label": "Share clipped dark",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_highlights": {
+     "label": "Share clipped bright",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "megapixels": {
+     "label": "Size",
+     "type": "number",
+     "unit": "MP",
+     "required": true,
+     "min": 0
+    },
+    "long_side_px": {
+     "label": "Long side",
+     "type": "integer",
+     "unit": "px",
+     "required": true,
+     "min": 1
+    },
+    "plant_fraction": {
+     "label": "Share that is plant green",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "pad": {
+     "label": "Calibration pad",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "found",
+      "partial",
+      "missing"
+     ]
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "measurable",
+      "retake"
+     ]
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "blurred",
+      "too_dark",
+      "too_bright",
+      "too_small",
+      "pad_missing",
+      "pad_partly_in_frame",
+      "no_plant"
+     ]
+    }
+   }
+  },
+  "color_reference": {
+   "label": "Colour reference",
+   "pluralLabel": "Colour references",
+   "description": "The calibration pad's colours as a photo shows them: its white and its markers' black, which a correction rests on, and its colour circles, each read or not and why, with whether they are the pad's design. Whether the photo's colours can be corrected.",
+   "version": 1,
+   "properties": {
+    "design": {
+     "label": "Pad",
+     "type": "string",
+     "required": true
+    },
+    "model": {
+     "label": "Correction",
+     "type": "string",
+     "allowedValues": [
+      "white_black",
+      "white",
+      "matrix",
+      "none"
+     ],
+     "valueWords": {
+      "white_black": {
+       "label": "Corrected by the pad's white and black"
+      },
+      "white": {
+       "label": "Corrected by the pad's white alone",
+       "hint": "The black of the pad's markers could not be read."
+      },
+      "matrix": {
+       "label": "Corrected by a matrix fitted to the pad's colour circles"
+      },
+      "none": {
+       "label": "Not corrected",
+       "hint": "The pad's white could not be used."
+      }
+     }
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "usable",
+      "retake"
+     ],
+     "valueWords": {
+      "usable": {
+       "label": "The pad's colours can be read",
+       "hint": "Its white is well lit, and its colour circles are the ones it should have."
+      },
+      "retake": {
+       "label": "Retake the photo"
+      }
+     }
+    },
+    "reasons": {
+     "label": "Reasons",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "white_clipped",
+      "white_too_dark",
+      "uneven_light",
+      "circles_covered",
+      "circles_clipped",
+      "circles_not_recognised",
+      "circle_shaded"
+     ],
+     "valueWords": {
+      "white_clipped": {
+       "label": "The pad's white is washed out",
+       "hint": "Move out of direct sun."
+      },
+      "white_too_dark": {
+       "label": "The pad's white is too dark",
+       "hint": "Move to better light."
+      },
+      "uneven_light": {
+       "label": "A shadow falls across the pad",
+       "hint": "Light the whole pad evenly."
+      },
+      "circles_covered": {
+       "label": "The pad's colour circles are covered",
+       "hint": "Keep the leaf off the circles."
+      },
+      "circles_clipped": {
+       "label": "The pad's colour circles are washed out or too dark to read",
+       "hint": "Move to soft, even light, out of direct sun."
+      },
+      "circles_not_recognised": {
+       "label": "The pad's colour circles are not the colours its design says",
+       "hint": "Print the pad again in colour: a faded print, or one made in grey, can't be read."
+      },
+      "circle_shaded": {
+       "label": "A shadow crosses one of the colour circles",
+       "hint": "Light the whole pad evenly, with no shadow of the phone or your hand on it."
+      }
+     }
+    }
+   }
+  }
+ }
+}

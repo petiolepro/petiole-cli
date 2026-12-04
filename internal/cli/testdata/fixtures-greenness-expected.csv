@@ -1,0 +1,11 @@
+file,object,area_cm2,perimeter_cm,confidence,dgci,color_correction,design,model,verdict,reasons,status,reason,analysis,algorithm
+IMG_0006.heic,,,,,,,,,,,not_measured,image_type_not_allowed: HEIC; leaf_greenness takes JPEG and PNG,,
+plot 1/IMG_0001.jpg,leaf,12,13.86,0.97,0.481,white_black,,,,,measured,,ANALYSIS,1.0.0
+plot 1/IMG_0001.jpg,leaf,48,27.71,0.91,0.612,white_black,,,,,measured,,ANALYSIS,1.0.0
+plot 1/IMG_0001.jpg,color_reference,,,,,,ring-orig-gd,white_black,usable,,measured,,ANALYSIS,1.0.0
+plot 1/IMG_0002.jpg,leaf,72,34.64,0.95,0.534,white_black,,,,,measured,,ANALYSIS,1.0.0
+plot 1/IMG_0002.jpg,color_reference,,,,,,ring-orig-gd,white_black,usable,,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0003.png,leaf,30,21.91,0.88,0.402,none,,,,,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0003.png,color_reference,,,,,,ring-orig-gd,none,retake,white_clipped,measured,,ANALYSIS,1.0.0
+plot 2/IMG_0004.jpg,,,,,,,,,,,not_measured,no_markers: The photo does not show the calibration pad.,ANALYSIS,1.0.0
+plot 2/IMG_0005.jpg,,,,,,,,,,,not_measured,no_detections: No leaves detected.,ANALYSIS,1.0.0

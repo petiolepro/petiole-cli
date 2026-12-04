@@ -57,5 +57,9 @@ const (
 	LeafVersion = 2
 )
 
+// LeafDGCI is a leaf's greenness, its dark green colour index, which a
+// leaf of version 3 carries when its workflow measures colour.
+const LeafDGCI = "dgci"
+
 // LeafProperties are the properties of a leaf the command reads.
 var LeafProperties = []string{"area_cm2", "perimeter_cm", "confidence", "bbox", "polygons"}

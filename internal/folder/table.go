@@ -66,6 +66,14 @@ func columnNames() []string {
 	return names
 }
 
+// ColourCorrection is the property of an object that says how its
+// photo's colours were corrected, as a leaf of the greenness says it;
+// NotCorrected is its value when they were not.
+const (
+	ColourCorrection = "color_correction"
+	NotCorrected     = "none"
+)
+
 // The codes of a photo that is not measured, beside the API's and the
 // check's.
 const (
@@ -94,8 +102,11 @@ type Summary struct {
 	Objects map[string]int
 	// Verdicts counts the objects that carry a verdict, by their type,
 	// then their verdict.
-	Verdicts    map[string]map[string]int
-	NotMeasured int
+	Verdicts map[string]map[string]int
+	// NotCorrected counts the photos measured whose colours were not
+	// corrected, as an object of theirs says.
+	NotCorrected int
+	NotMeasured  int
 	// Why counts the photos not measured by their code.
 	Why map[string]int
 }
@@ -167,7 +178,11 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 		if entry.Objects == nil {
 			return false
 		}
+		uncorrected := false
 		for i, object := range *entry.Objects {
+			if Text(object.Properties[ColourCorrection]) == NotCorrected {
+				uncorrected = true
+			}
 			summary.Objects[object.Type]++
 			if verdict := Text(object.Properties["verdict"]); verdict != "" {
 				if summary.Verdicts[object.Type] == nil {
@@ -180,6 +195,9 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 				fields = append(fields, Cell(object.Properties[name]))
 			}
 			rows = append(rows, row{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis, entry.AlgorithmVersion)})
+		}
+		if uncorrected && len(*entry.Objects) > 0 {
+			summary.NotCorrected++
 		}
 		return len(*entry.Objects) > 0
 	}
