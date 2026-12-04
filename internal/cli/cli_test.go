@@ -67,6 +67,13 @@ type fixture struct {
 	cache string
 	// pads is the API's registry of pads, when not testdata/pads.json.
 	pads string
+	// usage is the API's answer to GET /v1/usage, and noBatches an API
+	// without batches.
+	usage     string
+	noBatches bool
+	// now is this computer's clock, and latest the latest release.
+	now    func() time.Time
+	latest func(context.Context) (string, error)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -78,6 +85,24 @@ func newFixture(t *testing.T) *fixture {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"type":"https://docs.petiole.pro/errors/authentication_required","title":"An API key is required.","status":401,"code":"authentication_required","requestId":"req_01"}`))
+			return
+		}
+		if r.URL.Path == "/v1/usage" {
+			usage := f.usage
+			if usage == "" {
+				usage = `{"object":"usage","from":"","to":"","days":[],"predictions":[]}`
+			}
+			w.Write([]byte(usage))
+			return
+		}
+		if r.URL.Path == "/v1/batches" {
+			if f.noBatches {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{"title":"Not found.","status":404,"code":"not_found"}`))
+				return
+			}
+			w.Write([]byte(`{"object":"list","data":[],"hasMore":false}`))
 			return
 		}
 		if r.URL.Path == "/v1/pads" {
@@ -121,7 +146,9 @@ func (f *fixture) run(args ...string) int {
 		Client: func(origin, key string) *api.Client {
 			return &api.Client{BaseURL: origin, Key: key, UserAgent: "petiole-cli/test", Sleep: func(time.Duration) {}}
 		},
-		Cache: f.cache,
+		Cache:  f.cache,
+		Now:    f.now,
+		Latest: f.latest,
 	}
 	if f.typed != nil {
 		env.ReadSecret = func(string) (string, error) { return *f.typed, nil }

@@ -67,6 +67,20 @@ type Env struct {
 	// line on Tab: the ids of the workflows the key may use, as the API
 	// last listed them. "" keeps nothing, as in a test.
 	Cache string
+	// Now is this computer's time; time.Now when nil.
+	Now func() time.Time
+	// Latest is the version of petiole's latest release; nil asks none,
+	// as in a test.
+	Latest func(ctx context.Context) (string, error)
+}
+
+// now is this computer's time, as Env says it.
+func (env Env) now() time.Time {
+	if env.Now != nil {
+		return env.Now()
+	}
+
+	return time.Now()
 }
 
 // Run runs the command of args and returns its exit code.

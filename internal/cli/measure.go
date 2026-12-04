@@ -370,12 +370,8 @@ func (s *session) printCheck() {
 	switch {
 	case s.usageErr != nil:
 		fmt.Fprintf(env.Stdout, "This key's analyses of today could not be read (%s); counting none.\n", explain(s.usageErr, s.base))
-	case s.batches:
-		fmt.Fprintf(env.Stdout, "Today, UTC, this key has made %d analyses, of the %s batch photos a day the organisation may start%s, so %s are left.\n",
-			s.used, thousands(s.dailyLimit), s.defaultNote(), thousands(max(s.dailyLimit-s.used, 0)))
 	default:
-		fmt.Fprintf(env.Stdout, "Today, UTC, this key has made %d of the %d analyses a day it may make%s, so %d are left.\n",
-			s.used, s.dailyLimit, s.defaultNote(), max(s.dailyLimit-s.used, 0))
+		fmt.Fprintln(env.Stdout, dayWords(s.used, s.dailyLimit, s.batches, s.defaultNote()))
 	}
 	if s.byLimit > 0 {
 		fmt.Fprintf(env.Stdout, "%d %s for the next run, as --limit says.\n", s.byLimit, plural(s.byLimit, "photo waits", "photos wait"))
@@ -668,6 +664,19 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(keys)
 
 	return keys
+}
+
+// dayWords says the key's analyses of today against the day's limit, as
+// petiole measure counts them: the batches' photos a day, or the analyses
+// sent alone; note says where the limit comes from.
+func dayWords(used, limit int, batches bool, note string) string {
+	if batches {
+		return fmt.Sprintf("Today, UTC, this key has made %d analyses, of the %s batch photos a day the organisation may start%s, so %s are left.",
+			used, thousands(limit), note, thousands(max(limit-used, 0)))
+	}
+
+	return fmt.Sprintf("Today, UTC, this key has made %d of the %d analyses a day it may make%s, so %d are left.",
+		used, limit, note, max(limit-used, 0))
 }
 
 // usedOn is how many of the key's analyses ended on day, UTC, whatever

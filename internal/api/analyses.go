@@ -69,8 +69,11 @@ type AnalysisPage struct {
 	HasMore  bool
 }
 
-// Usage is the key's analyses that ended in a range of days.
+// Usage is the key's analyses that ended in a range of days, both
+// included, as dates in UTC.
 type Usage struct {
+	From string     `json:"from"`
+	To   string     `json:"to"`
 	Days []UsageDay `json:"days"`
 }
 

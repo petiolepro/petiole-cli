@@ -18,7 +18,7 @@ import (
 // then: status says which key is kept, not whose, and help also prints a
 // command's usage. Since then it has gained workflows (B1-C10), cancel
 // (B1-C13), completion (B1-C15), whose name widened the column of names
-// by a space, and pads (B1-C18).
+// by a space, pads (B1-C18), and usage and doctor (B1-C16).
 func TestTheUsageIsWhatItWasWhenTyped(t *testing.T) {
 	want, err := os.ReadFile("testdata/usage.txt")
 	if err != nil {
@@ -122,7 +122,7 @@ func TestTheReferenceHasEveryCommandAndFlag(t *testing.T) {
 			t.Errorf("%s: the usage prints the flags %v, the reference lists %v", command.Name, printed, listed)
 		}
 	}
-	if want := []string{"", "login", "measure", "cancel", "status", "workflows", "pads", "open", "logout", "completion", "version", "help"}; !slices.Equal(names, want) {
+	if want := []string{"", "login", "measure", "cancel", "status", "usage", "workflows", "pads", "open", "logout", "doctor", "completion", "version", "help"}; !slices.Equal(names, want) {
 		t.Errorf("the reference's commands are %q, not %q", names, want)
 	}
 	if code := f.run("upload"); code != ExitUsage {

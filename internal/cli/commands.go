@@ -196,6 +196,21 @@ func Commands() []Command {
 			},
 		},
 		{
+			Name:    "usage",
+			Summary: "say this key's analyses that ended, by day, workflow and\noutcome, and what is left of today's",
+			Exits: []ExitCode{
+				{ExitOK, "the analyses are said, or that none ended"},
+				{ExitFailed, "it could not ask the API, and said why"},
+			},
+			define: func(set *flag.FlagSet) runner {
+				var o usageOptions
+				set.StringVar(&o.from, "from", "", "from `date`, UTC, as 2026-12-01: today unless given, or --to's day when it is")
+				set.StringVar(&o.to, "to", "", "to `date`, UTC, as 2026-12-31: today unless given; at most 92 days after --from")
+				set.BoolVar(&o.asJSON, "json", false, "print JSON, for a script")
+				return func(ctx context.Context, env Env, _ []string) int { return runUsage(ctx, env, o) }
+			},
+		},
+		{
 			Name:    "workflows",
 			Args:    "[workflow]",
 			MaxArgs: 1,
@@ -241,6 +256,17 @@ func Commands() []Command {
 			Summary: "remove the key from this computer",
 			define: func(*flag.FlagSet) runner {
 				return func(_ context.Context, env Env, _ []string) int { return logout(env) }
+			},
+		},
+		{
+			Name:    "doctor",
+			Summary: "say what is asked when something is wrong, to paste into\nan issue: versions, system, terminal, key, API and clock",
+			Exits: []ExitCode{
+				{ExitOK, "nothing was found wrong"},
+				{ExitFailed, "something was found wrong, and is said: no key, a key refused, an API that does not answer, or this computer's clock off"},
+			},
+			define: func(*flag.FlagSet) runner {
+				return func(ctx context.Context, env Env, _ []string) int { return doctor(ctx, env) }
 			},
 		},
 		{

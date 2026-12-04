@@ -365,3 +365,40 @@ func errorOf(status int, header http.Header, body []byte) *Error {
 
 	return apiErr
 }
+
+// An Answer is how the API answered one request: when it was sent, how
+// long the answer took, its status, and the API's time, as its Date
+// header says, to the second; zero when it sent none.
+type Answer struct {
+	Sent   time.Time
+	Took   time.Duration
+	Status int
+	Date   time.Time
+}
+
+// Answer asks the API once for a page of the key's workflows, and says
+// how it answered, a refusal of the key among them. err is only that it
+// did not answer.
+func (c *Client) Answer(ctx context.Context) (Answer, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = DefaultBaseURL
+	}
+	target := strings.TrimRight(base, "/") + "/v1/workflows?" + url.Values{"limit": {"1"}}.Encode()
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	answer := Answer{Sent: time.Now()}
+	status, header, _, err := c.attempt(ctx, client, target, call{method: http.MethodGet, path: "/v1/workflows"}, readTimeout)
+	answer.Took = time.Since(answer.Sent)
+	if err != nil {
+		return answer, err
+	}
+	answer.Status = status
+	if date, err := http.ParseTime(header.Get("Date")); err == nil {
+		answer.Date = date
+	}
+
+	return answer, nil
+}

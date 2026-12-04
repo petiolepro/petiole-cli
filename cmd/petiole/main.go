@@ -74,7 +74,8 @@ func main() {
 				UserAgent: fmt.Sprintf("petiole-cli/%s (%s; %s)", release, runtime.GOOS, runtime.GOARCH),
 			}
 		},
-		Open: cli.OpenFolder,
+		Open:   cli.OpenFolder,
+		Latest: cli.LatestRelease,
 	}
 	if cache, err := os.UserCacheDir(); err == nil {
 		env.Cache = filepath.Join(cache, "petiole")
