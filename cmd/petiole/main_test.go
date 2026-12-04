@@ -133,7 +133,7 @@ func TestLoginStatusLogoutWithTheSystemsCredentialStore(t *testing.T) {
 	if login.code != cli.ExitOK {
 		t.Fatalf("login: exit %d\n%s%s", login.code, login.stdout, login.stderr)
 	}
-	for _, line := range []string{"Signed in with " + masked + ", " + where + ".", "This key may use 1 workflow:", "  leaf_area_v1"} {
+	for _, line := range []string{"Signed in with " + masked + ", " + where + ".", "This key may use 1 workflow:", "  leaf_area"} {
 		if !strings.Contains(login.stdout, line) {
 			t.Errorf("login's output lacks %q:\n%s", line, login.stdout)
 		}
@@ -171,7 +171,7 @@ func TestLoginStatusLogoutWithTheSystemsCredentialStore(t *testing.T) {
 	if status.code != cli.ExitOK {
 		t.Fatalf("status: exit %d\n%s%s", status.code, status.stdout, status.stderr)
 	}
-	for _, line := range []string{"Key        " + masked + ", " + where, "API        " + server.URL, "Workflows  leaf_area_v1  Leaf area"} {
+	for _, line := range []string{"Key        " + masked + ", " + where, "API        " + server.URL, "Workflows  leaf_area  Leaf area"} {
 		if !strings.Contains(status.stdout, line) {
 			t.Errorf("status's output lacks %q:\n%s", line, status.stdout)
 		}
