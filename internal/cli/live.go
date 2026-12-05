@@ -362,19 +362,20 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 	return "Done. " + table
 }
 
-// open opens the folder of the workflow's results, and says so.
+// open opens the folder of the workflow's results, and says so, the
+// folder as it is reached from where the command runs.
 func (s *session) open(env Env) string {
 	dir := s.record.ResultsDir()
 	if _, err := os.Stat(dir); err != nil {
 		return "Nothing is written yet: the folder of results comes with the first photo sent."
 	}
 	if env.Open == nil {
-		return "The folder of results is " + dir + "."
+		return "The folder of results is " + near(dir) + "."
 	}
 	if err := env.Open(dir); err != nil {
-		return "The folder of results, " + dir + ", could not be opened: " + err.Error()
+		return "The folder of results, " + near(dir) + ", could not be opened: " + err.Error()
 	}
-	return "Opened " + dir + "."
+	return "Opened " + near(dir) + "."
 }
 
 // OpenFolder opens a folder in the system's file manager.

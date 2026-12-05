@@ -131,7 +131,7 @@ func TestARunOf100IsFollowedLiveFromStartToEnd(t *testing.T) {
 	b.screen.press('f')
 	b.screen.waitFor("plot 1/no-pad.jpg  not measured: Why: no_markers (no_markers)")
 	b.screen.press('o')
-	b.screen.waitFor("Opened ")
+	b.screen.waitFor("Opened Petiole.")
 	b.screen.press('q')
 
 	if code := <-exit; code != ExitOK {
