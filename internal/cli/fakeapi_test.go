@@ -152,11 +152,12 @@ var (
 
 // aCheckedPhoto, aFourColourPad and aColourReference are what the check
 // finds of a photo with no outcome of its own: a sharp photo of the pad
-// with four colours, which it can read.
+// with four colours, which it can read. The pad names only its family, by
+// its markers, as production's does; the colour reference names the pad.
 var (
 	aCheckedPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":2,"objectId":"photo","properties":{"sharpness":640.5,"mean_luminance":0.48,` +
 		`"clipped_shadows":0.002,"clipped_highlights":0.01,"megapixels":12.2,"long_side_px":4032,"plant_fraction":0.27,"pad":"found","verdict":"measurable","reasons":[],"warnings":[]}}`)
-	aFourColourPad = json.RawMessage(`{"objectType":"calibration_pad","objectTypeVersion":2,"objectId":"pad","properties":{"design":"ring-orig-ygdc","dictionary":"DICT_ARUCO_ORIGINAL",` +
+	aFourColourPad = json.RawMessage(`{"objectType":"calibration_pad","objectTypeVersion":2,"objectId":"pad","properties":{"design":"ring-orig","dictionary":"DICT_ARUCO_ORIGINAL",` +
 		`"markers_found":20,"scale_px_per_cm":61.5,"tilt_deg":4.2,"verdict":"calibrated","reasons":[]}}`)
 	aColourReference = json.RawMessage(`{"objectType":"color_reference","objectTypeVersion":1,"objectId":"color_reference","properties":{"design":"ring-orig-ygdc","model":"white_black","verdict":"usable","reasons":[]}}`)
 )

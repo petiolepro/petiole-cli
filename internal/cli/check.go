@@ -253,13 +253,18 @@ func readinessOf(objects []folder.Object, slug string) readiness {
 	return readiness{}
 }
 
-// padOf is the design of the pad a photo's check found; "" when it found
-// none.
+// padOf is the design of the pad a photo's check found: the colour
+// reference's, which names the pad by its circles, else the pad's own,
+// which names only its family, as ring-orig, until its circles are read.
+// The platform reads them in that order. "" when it found none.
 func padOf(objects []folder.Object) string {
-	for _, object := range objects {
-		if object.Type == padObject {
-			return folder.Text(object.Properties["design"])
+	if reference, found := objectOf(objects, referenceObject); found {
+		if design := folder.Text(reference.Properties["design"]); design != "" {
+			return design
 		}
+	}
+	if pad, found := objectOf(objects, padObject); found {
+		return folder.Text(pad.Properties["design"])
 	}
 
 	return ""
