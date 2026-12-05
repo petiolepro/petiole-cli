@@ -172,7 +172,7 @@ func TestTheJSONLinesAreTheReferences(t *testing.T) {
 				conforms(t, ref, line)
 				seen[line["event"].(string)] = true
 			}
-			if !strings.Contains(b.stderr.String(), "Checking ") {
+			if !strings.Contains(b.stderr.String(), "Folder     ") {
 				t.Errorf("the words are not on stderr:\n%s", b.stderr.String())
 			}
 		})
@@ -228,7 +228,7 @@ func TestAScriptLoopsOnThreeUntilZero(t *testing.T) {
 				}
 			}
 			b.measureCode = ExitOK
-			b.expect(ExitOK, "results.csv: 12 photos measured, 12 leaves.")
+			b.expect(ExitOK, "results.csv\n           12 photos measured, 12 leaves\n")
 		})
 	}
 }
@@ -241,7 +241,7 @@ func TestDetachLeavesOnceTheBatchHasStarted(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--detach", "--json")
 
-	b.expect(ExitOK, "Batch bat_00000000000000000000000001 started", "Detached: 10 sent", "10 analyses go on running on the platform")
+	b.expect(ExitOK, "Batch      bat_00000000000000000000000001  started\n", "Detached   10 sent: ", "10 analyses go on running on the platform")
 	done := jsonLines(t, b.stdout.String())
 	if last := done[len(done)-1]; last["exit"] != 0.0 || last["running"] != 10.0 || last["measured"] != 0.0 {
 		t.Fatalf("the done line is %v", last)
@@ -252,7 +252,7 @@ func TestDetachLeavesOnceTheBatchHasStarted(t *testing.T) {
 
 	b.api.finishBatches()
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Following 1 batch of an earlier run", "results.csv: 10 photos measured, 10 leaves.")
+	b.expect(ExitOK, "Following  1 batch of an earlier run", "results.csv\n           10 photos measured, 10 leaves\n")
 	if len(b.api.batches) != 1 {
 		t.Errorf("%d batches were made", len(b.api.batches))
 	}

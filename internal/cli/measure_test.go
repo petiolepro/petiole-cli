@@ -153,14 +153,17 @@ func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
 			for i := range 100 {
 				b.photo(fmt.Sprintf("plot %d/IMG_%04d.jpg", i%4+1, i), "")
 			}
-			sending := "Sending 100 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not."
+			sending := "Sending    100 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not\n"
 			if alone {
-				sending = "Sending 100 photos as analyses of leaf_area, up to 8 at a time."
+				sending = "Sending    100 photos as analyses of leaf_area, up to 8 at a time\n"
 			}
 
 			b.measureCode = b.measure(context.Background())
 
-			b.expect(ExitOK, "100  photos to send", sending, "[100/100]", "Done: 100 sent; 100 measured.")
+			b.expect(ExitOK, "100  to send", sending, "                     leaves  area cm²\n  plot ", "Done       100 sent: 100 measured")
+			if rows := strings.Count(b.stdout.String(), ".jpg       1      10.0"); rows != 100 {
+				t.Errorf("%d photos have a line of their leaves", rows)
+			}
 			if made := b.api.madeFor(); len(made) != 100 {
 				t.Fatalf("%d photos were made analyses of", len(made))
 			}
@@ -179,7 +182,7 @@ func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
 
 			b.measureCode = b.measure(context.Background())
 
-			b.expect(ExitOK, "5  photos to send", "100  measured before", "Done: 5 sent; 5 measured.")
+			b.expect(ExitOK, "5  to send", "100  measured before", "Done       5 sent: 5 measured")
 			if sent := len(b.api.madeFor()) - before; sent != 5 {
 				t.Fatalf("the second run sent %d photos", sent)
 			}
@@ -190,7 +193,7 @@ func TestMeasureAFolderOf100ThenFiveMore(t *testing.T) {
 			}
 
 			b.measureCode = b.measure(context.Background())
-			b.expect(ExitOK, "105  measured before", "Nothing new to send.")
+			b.expect(ExitOK, "105  measured before", "Sending    nothing: no photo is new\n")
 		})
 	}
 }
@@ -214,17 +217,17 @@ func TestTheCheckSaysWhatIsNotSentAndWhy(t *testing.T) {
 	b.measureCode = b.measure(context.Background(), "--dry-run")
 
 	b.expect(ExitOK,
-		"which takes JPEG and PNG up to 1 MB.",
-		"2  photos to send",
-		"5  not sent:",
+		"Workflow   leaf_area, which takes JPEG and PNG up to 1 MB\n",
+		"2  to send",
+		"5  not sent\n",
 		"IMG_0001.HEIC  HEIC; leaf_area takes JPEG and PNG",
 		"scan.tif       TIFF; leaf_area takes JPEG and PNG",
 		"big.jpg        2 MB; leaf_area takes up to 1 MB",
 		"notes.jpg      its content is no image the API knows, whatever its name; leaf_area takes JPEG and PNG",
 		"empty.png      empty",
 		"2  other files, which are no images: left alone",
-		"Today, UTC, this key has made 0 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 5,000 are left.",
-		"Nothing was sent (--dry-run). A run would send 2 photos in 1 batch of leaf_area.",
+		"Today      0 analyses made, 5,000 left of the 5,000 batch photos a day (UTC; the platform's default)\n",
+		"Dry run    nothing was sent; a run would send 2 photos in 1 batch of leaf_area\n",
 	)
 	if b.api.posts != 0 {
 		t.Fatalf("a dry run sent %d photos", b.api.posts)
@@ -247,17 +250,17 @@ func TestASecondRunSendsTheChangedAndTheFailedOnly(t *testing.T) {
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitAgain,
-		"no-pad.jpg  not measured: Why: no_markers (no_markers)",
-		"failed.jpg  failed: Why: model_unavailable (model_unavailable); the next run sends it again",
-		"refused.jpg  refused by the API: The image is of no type the API knows, and leaf_area_v1 takes image/jpeg, image/png (image_type_not_allowed)",
-		"Done: 4 sent; 2 measured, 1 not measured, 1 failed, 1 refused.",
+		"no-pad.jpg    not measured: Why: no_markers (no_markers)",
+		"failed.jpg    failed: Why: model_unavailable (model_unavailable); the next run sends it again",
+		"refused.jpg   refused by the API: The image is of no type the API knows, and leaf_area_v1 takes image/jpeg, image/png (image_type_not_allowed)",
+		"Done       4 sent: 2 measured, 1 not measured, 1 failed, 1 refused",
 		"The next run sends again the photos that failed or were not sent.",
 	)
 
 	b.photo("changed.jpg", "changed")
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitAgain, "2  photos to send", "1  measured before", "2  not measured before, and not sent again: the same photo would end the same way", "Done: 2 sent; 1 measured, 1 failed.")
+	b.expect(ExitAgain, "2  to send", "1  measured before", "2  not measured before, and not sent again: the same photo would end the same way", "Done       2 sent: 1 measured, 1 failed")
 	made := b.api.madeFor()
 	if made["changed.jpg"] != 2 || made["failed.jpg"] != 2 || made["measured.jpg"] != 1 || made["no-pad.jpg"] != 1 || made["refused.jpg"] != 0 {
 		t.Fatalf("analyses made of each photo: %v", made)
@@ -279,18 +282,18 @@ func TestOnlyWhatIsLeftOfTheDayIsSent(t *testing.T) {
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitAgain,
-		"10  photos to send",
-		"this key has made 496 of the 500 analyses a day it may make (the platform's default), so 4 are left.",
+		"10  to send",
+		"Today      496 analyses made, 4 left of the 500 analyses a day (UTC; the platform's default)\n",
 		"6 photos wait for a run after midnight UTC, in ",
 		"say how many with --daily-limit.",
-		"Done: 4 sent; 4 measured.",
+		"Done       4 sent: 4 measured",
 	)
 
 	b.api.do(func(f *fakeAPI) { f.quota = 2000 })
 	b.measureCode = b.measure(context.Background(), "--daily-limit", "2000", "--limit", "5")
 
 	// What --limit holds, the next run sends: a run to go on with.
-	b.expect(ExitAgain, "6  photos to send", "1 photo waits for the next run, as --limit says.", "Done: 5 sent; 5 measured.")
+	b.expect(ExitAgain, "6  to send", "1 photo waits for the next run, as --limit says.", "Done       5 sent: 5 measured")
 }
 
 func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
@@ -306,14 +309,14 @@ func TestAQuotaUsedUpByOthersStopsTheSending(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitAgain, "So far: 3 sent; 3 measured.", "The day's analyses are used up: The organisation has made its analyses of today, UTC. 7 photos were not sent; run again after midnight UTC")
+	b.expect(ExitAgain, "So far     3 sent: 3 measured", "The day's analyses are used up: The organisation has made its analyses of today, UTC. 7 photos were not sent; run again after midnight UTC")
 	if len(b.api.madeFor()) != 3 || len(b.record().Photos) != 3 {
 		t.Fatalf("%d analyses made, %d recorded", len(b.api.madeFor()), len(b.record().Photos))
 	}
 
 	b.api.do(func(f *fakeAPI) { f.quota = 500 })
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "7  photos to send", "3  measured before", "Done: 7 sent; 7 measured.")
+	b.expect(ExitOK, "7  to send", "3  measured before", "Done       7 sent: 7 measured")
 }
 
 func TestTheCapOnAnalysesAtOnceIsWaitedOut(t *testing.T) {
@@ -328,7 +331,7 @@ func TestTheCapOnAnalysesAtOnceIsWaitedOut(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "Done: 6 sent; 6 measured.")
+	b.expect(ExitOK, "Done       6 sent: 6 measured")
 	if b.api.maxRunning > 10 {
 		t.Fatalf("%d analyses ran at once, of a cap of 10", b.api.maxRunning)
 	}
@@ -370,8 +373,8 @@ func TestAnAnalysisOfAStoppedRunIsFollowedNotSentAgain(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.paused = false })
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "4  photos to send", "8  still under way from an earlier run: followed, not sent again",
-		"Sending 4 photos as analyses of leaf_area, and following 8 analyses of an earlier run", "[12/12]", "Done: 4 sent; 12 measured.")
+	b.expect(ExitOK, "4  to send", "8  still under way from an earlier run: followed, not sent again",
+		"Sending    4 photos as analyses of leaf_area, and following 8 analyses of an earlier run", "Done       4 sent: 12 measured")
 	for file, count := range b.api.madeFor() {
 		if count != 1 {
 			t.Errorf("%s was made %d analyses of", file, count)
@@ -392,7 +395,7 @@ func TestTheStatusesAreReadOneByOneWithoutTheList(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "Done: 3 sent; 3 measured.")
+	b.expect(ExitOK, "Done       3 sent: 3 measured")
 }
 
 // A folder that the earlier folder runner measured goes on with
@@ -417,7 +420,7 @@ func TestTheFolderRunnersRecordIsRead(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "1  photo to send", "1  measured before", "Done: 1 sent; 1 measured.")
+	b.expect(ExitOK, "1  to send", "1  measured before", "Done       1 sent: 1 measured")
 	if made := b.api.madeFor(); made["IMG_1.jpg"] != 0 || made["IMG_2.jpg"] != 1 {
 		t.Fatalf("analyses made: %v", made)
 	}
@@ -443,7 +446,7 @@ func TestOnePhotoIsMeasuredOnItsOwn(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), filepath.Join(b.dir, "IMG_2.jpg"))
 
-	b.expect(ExitOK, "1  photo to send", "Done: 1 sent; 1 measured.")
+	b.expect(ExitOK, "1  to send", "Done       1 sent: 1 measured")
 	if made := b.api.madeFor(); made["IMG_2.jpg"] != 1 || len(made) != 1 {
 		t.Fatalf("analyses made: %v", made)
 	}
@@ -480,7 +483,7 @@ func TestMeasureSaysWhatIsWrongBeforeSendingAnything(t *testing.T) {
 		b := newBench(t)
 		b.photo("IMG_1.jpg", "")
 		b.measureCode = b.measure(context.Background(), b.dir, "--dry-run")
-		b.expect(ExitOK, "Nothing was sent (--dry-run).")
+		b.expect(ExitOK, "Dry run    nothing was sent; a run would send 1 photo in 1 batch of leaf_area\n")
 	})
 }
 
@@ -541,15 +544,14 @@ func TestTheFixturesGiveTheExpectedTable(t *testing.T) {
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitOK,
-		"plot 1/IMG_0001.jpg  measured: 2 leaves, 60.0 cm²",
+		"                       leaves  area cm²\n", "plot 1/IMG_0001.jpg       2      60.0\n",
 		"plot 2/IMG_0004.jpg  not measured: The photo does not show the calibration pad (no_markers)",
-		"plot 2/IMG_0005.jpg  measured, and no leaf was found",
-		"Done: 5 sent; 4 measured, 1 not measured.",
-		"The leaves are drawn on the photos in ",
+		"plot 2/IMG_0005.jpg  no leaf was found\n",
+		"Done       5 sent: 4 measured, 1 not measured",
+		"Marked     "+filepath.Join("Petiole", "marked")+": the photos, their leaves drawn\n",
 	)
-	lines := strings.Split(strings.TrimSpace(b.stdout.String()), "\n")
-	if last := lines[len(lines)-1]; !strings.HasSuffix(last, filepath.Join("Petiole", "results.csv")+": 3 photos measured, 4 leaves; 3 not measured: 1 image_type_not_allowed, 1 no_leaf, 1 no_markers.") {
-		t.Errorf("the last line is %q", last)
+	if last := "Table      " + filepath.Join("Petiole", "results.csv") + "\n           3 photos measured, 4 leaves\n           3 not measured: 1 image_type_not_allowed, 1 no_leaf, 1 no_markers\n"; !strings.HasSuffix(b.stdout.String(), last) {
+		t.Errorf("the last lines are not\n%s", last)
 	}
 	if got := b.table(); got != string(expected) {
 		t.Errorf("the table is\n%s\nnot\n%s", got, expected)
@@ -578,7 +580,7 @@ func TestTheFixturesGiveTheExpectedTable(t *testing.T) {
 	// Again: nothing is sent or read, and the table is the same.
 	results := b.api.results
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Nothing new to send.")
+	b.expect(ExitOK, "Sending    nothing: no photo is new\n")
 	if b.api.results != results || b.table() != string(expected) {
 		t.Fatalf("a second run read %d results, and wrote\n%s", b.api.results-results, b.table())
 	}
@@ -586,7 +588,7 @@ func TestTheFixturesGiveTheExpectedTable(t *testing.T) {
 	// A marked photo deleted is drawn again from its result.
 	os.Remove(filepath.Join(b.dir, "Petiole", "marked", "plot 1", "IMG_0002.jpg"))
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Reading the results of 1 photo measured before.", "[1/1]  plot 1/IMG_0002.jpg  measured: 1 leaf, 72.0 cm²")
+	b.expect(ExitOK, "Reading    the results of 1 photo measured before\n", "  plot 1/IMG_0002.jpg       1      72.0\n")
 	b.marked("plot 1/IMG_0002.jpg")
 }
 
@@ -655,13 +657,13 @@ func TestAResultThatCannotBeReadIsReadByTheNextRun(t *testing.T) {
 	b.measureCode = b.measure(context.Background())
 
 	b.expect(ExitAgain, "IMG_1.jpg  measured; the result could not be read: 500", "The next run reads the 1 result not read now.",
-		"results.csv: 0 photos measured, 0 leaves; 1 not measured: 1 result_not_read.")
+		"results.csv\n           0 photos measured, 0 leaves\n           1 not measured: 1 result_not_read\n")
 
 	b.api.server.Config.Handler = http.HandlerFunc(b.api.serve)
 	posts := b.api.posts
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "Reading the results of 1 photo measured before.", "IMG_1.jpg  measured: 1 leaf, 10.0 cm²", "results.csv: 1 photo measured, 1 leaf.")
+	b.expect(ExitOK, "Reading    the results of 1 photo measured before\n", "  IMG_1.jpg       1      10.0  its leaves could not be drawn: ", "results.csv\n           1 photo measured, 1 leaf\n")
 	if b.api.posts != posts {
 		t.Fatal("the photo was sent again")
 	}

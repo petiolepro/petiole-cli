@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/petiolepro/petiole-cli/internal/api"
@@ -78,7 +77,13 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 	s.printCheck()
 	s.lines.check(s)
 	if o.dryRun {
-		fmt.Fprintf(env.Stdout, "Nothing was sent (--dry-run). %s.\n", strings.Replace(s.startWords(), "Sending", "A run would send", 1))
+		would := "nothing to send"
+		if first, rest, _ := strings.Cut(s.startWords(), " "); first == "Sending" {
+			would = "a run would send " + rest
+		} else if first == "Following" {
+			would = "a run would follow " + rest
+		}
+		row(env.Stdout, "Dry run", "nothing was sent; "+would)
 		s.lines.done(s, run.Result{}, counts{}, folder.Summary{}, ExitOK)
 		return ExitOK
 	}
@@ -91,6 +96,10 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 	return s.plainRun(ctx)
 }
 
+// nothingNew is said in place of what a run sends, when every photo was
+// sent before.
+const nothingNew = "nothing: no photo is new"
+
 // plainRun runs the session a line a photo.
 func (s *session) plainRun(ctx context.Context) int {
 	env := s.env
@@ -98,25 +107,24 @@ func (s *session) plainRun(ctx context.Context) int {
 	var result run.Result
 	t := newTally(s.registry, s.mode)
 	if s.work() == 0 {
-		fmt.Fprintln(env.Stdout, "Nothing new to send.")
+		row(env.Stdout, "Sending", nothingNew)
 	} else {
 		if err := s.start(); err != nil {
 			fmt.Fprintln(env.Stderr, "petiole measure:", err)
 			return ExitFailed
 		}
 		s.printStart()
-		total := s.work()
-		count := 0
+		photos := s.photoRows()
 		result = s.execute(ctx, func(event run.Event) {
 			s.lines.event(event)
 			if words := batchLine(event); words != "" {
-				fmt.Fprintln(env.Stdout, words)
+				row(env.Stdout, "Batch", words)
 			}
 			if words := t.take(event); words != "" {
-				count++
-				fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, event.Rel, words)
+				photos.write(event.Rel, words, t.figures)
 			}
 		})
+		fmt.Fprintln(env.Stdout)
 		code = worse(code, summarise(env, s.base, s.record, result, t.counts, s.options.Detach, s.words()))
 	}
 
@@ -186,8 +194,9 @@ type prepareOptions struct {
 // A mode is what a command makes of measure's session: how a photo's
 // line, the table, the last lines and the first are said.
 type mode interface {
-	// firstLine says what the run is, of the folder where.
-	firstLine(s *session, where string) string
+	// head says what the run is, in the lines under the folder's: a
+	// label and its words each.
+	head(s *session) [][2]string
 	// line says a photo's result, and whether it is as hoped.
 	line(objects []folder.Object) (string, bool)
 	// finish writes the table, and what else the run writes.
@@ -198,6 +207,9 @@ type mode interface {
 	doneWords(s *session, summary folder.Summary) string
 	commandWords() runWords
 	title(s *session) string
+	// ends name the two ends of a photo in the live view, as its line
+	// was as hoped or not: a check's are "ready" and "not ready".
+	ends() (good, bad string)
 }
 
 // prepare does all that comes before the first photo is sent, of the
@@ -205,7 +217,8 @@ type mode interface {
 // session is then nil.
 func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
 	name, path, workflow, limit, dailyLimit, again := o.name, o.path, o.workflow, o.limit, o.dailyLimit, o.again
-	if _, err := os.Stat(path); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: no folder or photo at %s.\n", name, path)
 		return nil, ExitUsage
 	}
@@ -260,10 +273,13 @@ func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
 	}
 
 	where, _ := filepath.Abs(path)
+	row(env.Stdout, map[bool]string{true: "Folder", false: "Photo"}[info.IsDir()], where)
+	head := [][2]string{{"Workflow", takesWords(folder.Name(s.workflow.ID), s.takes.Types, s.takes.MaxBytes)}}
 	if s.mode != nil {
-		fmt.Fprintln(env.Stdout, s.mode.firstLine(s, where))
-	} else {
-		fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
+		head = s.mode.head(s)
+	}
+	for _, line := range head {
+		row(env.Stdout, line[0], line[1])
 	}
 	if s.check, err = folder.Scan(path, s.takes); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
@@ -314,6 +330,12 @@ func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
 	s.notSent = append(append(append([]folder.Left{}, s.check.Left...), s.plan.Unread...), s.unchecked...)
 
 	return s, ExitOK
+}
+
+// takesWords say a workflow and what it takes: "leaf_area, which takes
+// JPEG and PNG up to 20 MB".
+func takesWords(name string, types []string, maxBytes int64) string {
+	return fmt.Sprintf("%s, which takes %s up to %s", name, folder.TypeNames(types), folder.Size(maxBytes))
 }
 
 // newSession is a session of the client, its requests paced to the
@@ -408,9 +430,9 @@ func (s *session) startWords() string {
 // paceWords says how the photos run.
 func (s *session) paceWords() string {
 	if s.batches {
-		return "; the platform runs them, 10 at a time, whether this goes on or not."
+		return "; the platform runs them, 10 at a time, whether this goes on or not"
 	}
-	return fmt.Sprintf(", up to %d at a time.", s.options.AtOnce)
+	return fmt.Sprintf(", up to %d at a time", s.options.AtOnce)
 }
 
 // code is the exit code before the run: a photo held for the next day,
@@ -428,9 +450,9 @@ func (s *session) printCheck() {
 	printCheck(env, s.check, s.plan, s.notSent, s.toSend, s.following(), s.words())
 	switch {
 	case s.usageErr != nil:
-		fmt.Fprintf(env.Stdout, "This key's analyses of today could not be read (%s); counting none.\n", explain(s.usageErr, s.base))
+		row(env.Stdout, "Today", fmt.Sprintf("this key's analyses could not be read (%s); counting none", strings.TrimSuffix(explain(s.usageErr, s.base), ".")))
 	default:
-		fmt.Fprintln(env.Stdout, dayWords(s.used, s.dailyLimit, s.batches, s.defaultNote()))
+		row(env.Stdout, "Today", dayWords(s.used, s.dailyLimit, s.batches, s.limitGiven))
 	}
 	if s.byLimit > 0 {
 		fmt.Fprintf(env.Stdout, "%d %s for the next run, as --limit says.\n", s.byLimit, plural(s.byLimit, "photo waits", "photos wait"))
@@ -444,10 +466,11 @@ func (s *session) printCheck() {
 // printStart says what the run is about to do.
 func (s *session) printStart() {
 	if len(s.plan.Send)+s.following() > 0 {
-		fmt.Fprintln(s.env.Stdout, s.startWords()+s.paceWords())
+		label, what, _ := strings.Cut(s.startWords(), " ")
+		row(s.env.Stdout, label, what+s.paceWords())
 	}
 	if n := len(s.plan.Collect); n > 0 {
-		fmt.Fprintf(s.env.Stdout, "Reading the results of %d %s measured before.\n", n, plural(n, "photo", "photos"))
+		row(s.env.Stdout, "Reading", fmt.Sprintf("the results of %d %s measured before", n, plural(n, "photo", "photos")))
 	}
 }
 
@@ -516,9 +539,12 @@ func (s *session) words() runWords {
 
 func printTable(env Env, summary folder.Summary, registry api.Registry) {
 	if summary.Marked > 0 {
-		fmt.Fprintf(env.Stdout, "The leaves are drawn on the photos in %s.\n", filepath.Join(filepath.Dir(summary.Path), folder.MarkedDir))
+		row(env.Stdout, "Marked", near(filepath.Join(filepath.Dir(summary.Path), folder.MarkedDir))+": the photos, their leaves drawn")
 	}
-	fmt.Fprintln(env.Stdout, tableWords(summary, registry))
+	row(env.Stdout, "Table", near(summary.Path))
+	for _, line := range tableLines(summary, registry) {
+		row(env.Stdout, "", line)
+	}
 }
 
 // counts are a run's photos by how they ended.
@@ -541,6 +567,9 @@ type tally struct {
 	registry api.Registry
 	// mode says a photo's line as petiole check or correct says it.
 	mode mode
+	// figures are those of the leaves of the photo take said last; nil
+	// when it said a photo without them.
+	figures *leafFigures
 }
 
 func newTally(registry api.Registry, mode mode) *tally {
@@ -550,6 +579,7 @@ func newTally(registry api.Registry, mode mode) *tally {
 // take counts an event and says its photo's line; "" for an event that
 // has none.
 func (t *tally) take(event run.Event) string {
+	t.figures = nil
 	switch event.Kind {
 	case run.Ended:
 		switch event.Entry.Status {
@@ -577,7 +607,9 @@ func (t *tally) take(event run.Event) string {
 			words, _ := t.mode.line(*event.Entry.Objects)
 			return words
 		}
-		return measuredWords(event, t.registry)
+		words, figures := measuredWords(event, t.registry)
+		t.figures = figures
+		return words
 	case run.Refused:
 		t.counts.refused++
 		return "refused by the API: " + codeAndReason(event.Entry.Code, event.Entry.Reason)
@@ -595,63 +627,61 @@ func (t *tally) take(event run.Event) string {
 // codeDailyLimit: a photo that waits for the next day's analyses.
 const codeDailyLimit = "daily_limit"
 
-// measuredWords says how a measured photo's result was read, and what
-// its workflow found.
-func measuredWords(event run.Event, registry api.Registry) string {
+// measuredWords says what a measured photo's workflow found, and its
+// leaves' figures when it found leaves: a photo that ended is measured
+// unless its line says otherwise, so the line says only what was found.
+// A result that could not be read says so.
+func measuredWords(event run.Event, registry api.Registry) (string, *leafFigures) {
 	var what string
+	var figures *leafFigures
 	switch {
 	case event.Reason != "":
-		return "measured; " + event.Reason
+		return "measured; " + event.Reason, nil
 	case event.Entry.Objects != nil:
-		what = objectWords(*event.Entry.Objects, registry)
+		what, figures = objectWords(*event.Entry.Objects, registry)
 	case event.Entry.Leaves == nil:
-		return "measured"
+		return "measured", nil
 	default:
 		var areas []*float64
 		for _, leaf := range *event.Entry.Leaves {
 			areas = append(areas, leaf.AreaCM2)
 		}
-		what = leafWords(areas)
+		what, figures = leafWords(areas, nil)
 	}
 	if event.Entry.Note != "" {
-		what += "; " + event.Entry.Note
+		if figures == nil {
+			return what + "; " + event.Entry.Note, nil
+		}
+		figures.note = event.Entry.Note
+		what = figures.words()
 	}
 
-	return what
+	return what, figures
 }
 
-// leafWords says a photo's leaves, by their areas: "measured: 2 leaves,
-// 60.0 cm²".
-func leafWords(areas []*float64) string {
+// leafWords says a photo's leaves, by their areas and their greenness:
+// "2 leaves, 60.0 cm², DGCI 0.48 to 0.61", with their figures; or that no
+// leaf was found, which has none.
+func leafWords(areas []*float64, greenness []float64) (string, *leafFigures) {
 	if len(areas) == 0 {
-		return "measured, and no leaf was found"
+		return "no leaf was found", nil
 	}
-	what := fmt.Sprintf("measured: %d %s", len(areas), plural(len(areas), "leaf", "leaves"))
-	total, known := 0.0, false
-	for _, area := range areas {
-		if area != nil {
-			total += *area
-			known = true
-		}
-	}
-	if known {
-		what += fmt.Sprintf(", %s cm²", strconv.FormatFloat(total, 'f', 1, 64))
-	}
+	figures := figuresOf(areas, greenness)
 
-	return what
+	return figures.words(), figures
 }
 
 // objectWords says what a workflow other than the leaf area found on a
 // photo. Leaves are said as the leaf area's are, with their greenness
-// when they carry it: "measured: 1 leaf, 42.7 cm², DGCI 0.53", and
-// "(colours not corrected)" when they say so; the verdict of the colour
-// they were corrected by is then left to the table. An object with a
-// verdict says it and its reasons, "checked: retake (blurred,
-// pad_missing)", each named by its type when there are more. Any other
-// is said by its type: "measured: 1 tray, 96 tray cells".
-func objectWords(objects []folder.Object, registry api.Registry) string {
+// when they carry it: "1 leaf, 42.7 cm², DGCI 0.53", and "(colours not
+// corrected)" when they say so; the verdict of the colour they were
+// corrected by is then left to the table. An object with a verdict says
+// it and its reasons, "retake (blurred, pad_missing)", each named by its
+// type when there are more. Any other is said by its type: "1 tray, 96
+// tray cells".
+func objectWords(objects []folder.Object, registry api.Registry) (string, *leafFigures) {
 	if len(objects) == 0 {
-		return "measured, and nothing was found"
+		return "nothing was found", nil
 	}
 	type verdict struct{ objectType, words string }
 	var verdicts []verdict
@@ -684,30 +714,28 @@ func objectWords(objects []folder.Object, registry api.Registry) string {
 		}
 	}
 	if len(greenness) > 0 {
-		words := leafWords(areas) + ", DGCI " + dgciWords(greenness)
-		if uncorrected {
-			words += " (colours not corrected)"
-		}
-		return words
+		figures := figuresOf(areas, greenness)
+		figures.uncorrected = uncorrected
+		return figures.words(), figures
 	}
 	switch {
 	case len(verdicts) == 1:
-		return "checked: " + verdicts[0].words
+		return verdicts[0].words, nil
 	case len(verdicts) > 1:
 		var each []string
 		for _, v := range verdicts {
 			each = append(each, strings.TrimPrefix(registry.Label(v.objectType, 1), "1 ")+" "+v.words)
 		}
-		return "checked: " + strings.Join(each, "; ")
+		return strings.Join(each, "; "), nil
 	case len(types) == 1 && types[0] == api.LeafObject:
-		return leafWords(areas)
+		return leafWords(areas, nil)
 	}
 	var each []string
 	for _, objectType := range types {
 		each = append(each, registry.Label(objectType, counts[objectType]))
 	}
 
-	return "measured: " + strings.Join(each, ", ")
+	return strings.Join(each, ", "), nil
 }
 
 // dgciWords says leaves' greenness to two places: one, or the least to
@@ -722,12 +750,20 @@ func dgciWords(values []float64) string {
 	return words
 }
 
-// tableWords is the run's last line: the table, how many photos were
-// measured, with their leaves, their objects or their objects' verdicts,
-// and those whose colours were not corrected; how many not, and why.
+// tableWords is the table in a line, for the live view: where it is and
+// what tableLines say of it.
 func tableWords(summary folder.Summary, registry api.Registry) string {
-	photos := fmt.Sprintf("%s: %d %s", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"))
+	return summary.Path + ": " + strings.Join(tableLines(summary, registry), "; ") + "."
+}
+
+// tableLines say what the table holds, under where it is: how many photos
+// were measured, with their leaves, their objects or their objects'
+// verdicts, and those whose colours were not corrected; then how many
+// were not, and why.
+func tableLines(summary folder.Summary, registry api.Registry) []string {
+	photos := fmt.Sprintf("%d %s", summary.Measured, plural(summary.Measured, "photo", "photos"))
 	var text string
+	var more []string
 	switch {
 	case summary.Objects == nil:
 		text = fmt.Sprintf("%s measured, %d %s", photos, summary.Leaves, plural(summary.Leaves, "leaf", "leaves"))
@@ -738,37 +774,42 @@ func tableWords(summary folder.Summary, registry api.Registry) string {
 			text += fmt.Sprintf(", %d with colours not corrected", summary.NotCorrected)
 		}
 	case len(summary.Verdicts) > 0:
-		text = photos + " checked: " + verdictWords(summary.Verdicts, registry)
+		verdicts := verdictWords(summary.Verdicts, registry)
+		text = photos + " checked: " + verdicts[0]
+		if len(verdicts) > 1 {
+			text, more = photos+" checked", verdicts
+		}
 	default:
 		text = photos + " measured"
 		for _, objectType := range sortedKeys(summary.Objects) {
 			text += ", " + registry.Label(objectType, summary.Objects[objectType])
 		}
 	}
-	if summary.NotMeasured == 0 {
-		return text + "."
-	}
-	codes := make([]string, 0, len(summary.Why))
-	for code := range summary.Why {
-		codes = append(codes, code)
-	}
-	sort.Slice(codes, func(i, j int) bool {
-		if summary.Why[codes[i]] != summary.Why[codes[j]] {
-			return summary.Why[codes[i]] > summary.Why[codes[j]]
-		}
-		return codes[i] < codes[j]
-	})
-	var why []string
-	for _, code := range codes {
-		why = append(why, fmt.Sprintf("%d %s", summary.Why[code], code))
+	lines := append([]string{text}, more...)
+	if summary.NotMeasured > 0 {
+		lines = append(lines, fmt.Sprintf("%d not measured: %s", summary.NotMeasured, whyWords(summary.Why)))
 	}
 
-	return fmt.Sprintf("%s; %d not measured: %s.", text, summary.NotMeasured, strings.Join(why, ", "))
+	return lines
+}
+
+// whyWords counts the photos not measured by their code, the most first:
+// "2 no_markers, 1 image_type_not_allowed".
+func whyWords(counts map[string]int) string {
+	codes := sortedKeys(counts)
+	sort.SliceStable(codes, func(i, j int) bool { return counts[codes[i]] > counts[codes[j]] })
+	why := make([]string, len(codes))
+	for i, code := range codes {
+		why[i] = fmt.Sprintf("%d %s", counts[code], code)
+	}
+
+	return strings.Join(why, ", ")
 }
 
 // verdictWords counts the verdicts, the most first: "5 measurable, 2
-// retake"; by the type of their objects when more than one type has them.
-func verdictWords(verdicts map[string]map[string]int, registry api.Registry) string {
+// retake"; when more than one type of object has them, a line a type,
+// under its name: "colour reference: 2 usable, 1 retake".
+func verdictWords(verdicts map[string]map[string]int, registry api.Registry) []string {
 	var groups []string
 	for _, objectType := range sortedKeys(verdicts) {
 		counts := verdicts[objectType]
@@ -780,12 +821,12 @@ func verdictWords(verdicts map[string]map[string]int, registry api.Registry) str
 		}
 		group := strings.Join(each, ", ")
 		if len(verdicts) > 1 {
-			group += " (" + strings.TrimPrefix(registry.Label(objectType, 1), "1 ") + ")"
+			group = strings.TrimPrefix(registry.Label(objectType, 1), "1 ") + ": " + group
 		}
 		groups = append(groups, group)
 	}
 
-	return strings.Join(groups, ", ")
+	return groups
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -800,15 +841,20 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // dayWords says the key's analyses of today against the day's limit, as
 // petiole measure counts them: the batches' photos a day, or the analyses
-// sent alone; note says where the limit comes from.
-func dayWords(used, limit int, batches bool, note string) string {
+// sent alone. A limit that was not given is the platform's default, and
+// is said so.
+func dayWords(used, limit int, batches, given bool) string {
+	of := "analyses"
 	if batches {
-		return fmt.Sprintf("Today, UTC, this key has made %d analyses, of the %s batch photos a day the organisation may start%s, so %s are left.",
-			used, thousands(limit), note, thousands(max(limit-used, 0)))
+		of = "batch photos"
+	}
+	note := "UTC; the platform's default"
+	if given {
+		note = "UTC"
 	}
 
-	return fmt.Sprintf("Today, UTC, this key has made %d of the %d analyses a day it may make%s, so %d are left.",
-		used, limit, note, max(limit-used, 0))
+	return fmt.Sprintf("%s %s made, %s left of the %s %s a day (%s)",
+		thousands(used), plural(used, "analysis", "analyses"), thousands(max(limit-used, 0)), thousands(limit), of, note)
 }
 
 // usedOn is how many of the key's analyses ended on day, UTC, whatever
@@ -827,29 +873,24 @@ func usedOn(ctx context.Context, client *api.Client, day time.Time) (int, error)
 	return used, nil
 }
 
+// printCheck says the folder's photos by what the run does with each
+// kind, a count a line, and under those not sent, each with why.
 func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.Left, toSend, following int, w runWords) {
-	rows := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', tabwriter.AlignRight)
-	row := func(count int, what string) {
-		if count > 0 {
-			fmt.Fprintf(rows, "\t%d\t  %s\n", count, what)
-		}
+	indent := countRows(env.Stdout, "Photos", []counted{
+		{toSend, "to send"},
+		{plan.Measured, w.done + " before"},
+		{plan.NotMeasured - plan.Earlier, w.notDone + " before, and not sent again: the same photo would end the same way"},
+		{plan.Earlier, "not measured by an earlier version of the measurement, and not sent again: the version live now may measure them"},
+		{following, "still under way from an earlier run: followed, not sent again"},
+		{plan.Stopped, "not run, as a batch stopped before them: --again sends them"},
+		{check.Others, plural(check.Others, "other file, which is no image", "other files, which are no images") + ": left alone"},
+		{len(notSent), "not sent"},
+	})
+	list := make([][2]string, len(notSent))
+	for i, left := range notSent {
+		list[i] = [2]string{left.Rel, left.Reason}
 	}
-	row(toSend, plural(toSend, "photo", "photos")+" to send")
-	row(plan.Measured, w.done+" before")
-	row(plan.NotMeasured-plan.Earlier, w.notDone+" before, and not sent again: the same photo would end the same way")
-	row(plan.Earlier, "not measured by an earlier version of the measurement, and not sent again: the version live now may measure them")
-	row(following, "still under way from an earlier run: followed, not sent again")
-	row(plan.Stopped, "not run, as a batch stopped before them: --again sends them")
-	row(check.Others, plural(check.Others, "other file, which is no image", "other files, which are no images")+": left alone")
-	row(len(notSent), "not sent:")
-	rows.Flush()
-	if len(notSent) > 0 {
-		list := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)
-		for _, left := range notSent {
-			fmt.Fprintf(list, "          %s\t%s\n", left.Rel, left.Reason)
-		}
-		list.Flush()
-	}
+	listRows(env.Stdout, indent+2, list)
 }
 
 // endWords says an analysis that ended without a measurement: cancelled,
@@ -904,7 +945,7 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	if len(parts) == 0 {
 		parts = []string{"none has ended"}
 	}
-	fmt.Fprintf(env.Stdout, "%s: %d sent; %s.\n", head, result.Sent, strings.Join(parts, ", "))
+	row(env.Stdout, head, fmt.Sprintf("%d sent: %s", result.Sent, strings.Join(parts, ", ")))
 
 	unsent, running, waiting := len(result.Unsent), len(result.Running), len(result.Waiting)
 	switch {
@@ -943,7 +984,7 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	if c.unread > 0 {
 		fmt.Fprintf(env.Stdout, "The next run reads the %d %s not read now.\n", c.unread, plural(c.unread, "result", "results"))
 	}
-	fmt.Fprintf(env.Stdout, "What was sent is recorded in %s, so the next run sends only what is new.\n", record.Path())
+	row(env.Stdout, "Record", near(record.Path()))
 
 	return exitOf(result, c, detached)
 }
@@ -979,14 +1020,6 @@ func untilMidnight(now time.Time) string {
 	return fmt.Sprintf("%d h %d min", hours, minutes)
 }
 
-func (s *session) defaultNote() string {
-	if !s.limitGiven {
-		return " (the platform's default)"
-	}
-
-	return ""
-}
-
 func (s *session) raiseNote() string {
 	if !s.limitGiven {
 		return fmt.Sprintf(" If your organisation may start more than %s a day, say how many with --daily-limit.", thousands(s.dailyLimit))
@@ -1004,34 +1037,45 @@ func thousands(n int) string {
 	return text
 }
 
-// batchLine says a batch's event in a line; "" for a photo's.
+// batchLine says a batch's event in a line, after the word Batch: its id,
+// then what became of it; "" for a photo's event.
 func batchLine(event run.Event) string {
 	b := event.BatchRecord
+	// counts are the batch's photos by how they ended, without their
+	// number, which the batch's first line said.
+	counts := run.BatchWords(b)
+	if _, after, found := strings.Cut(counts, ": "); found {
+		counts = after
+	}
+	var words string
 	switch event.Kind {
 	case run.BatchMade:
-		return fmt.Sprintf("Batch %s made for %d %s; putting them to its uploads.", event.Batch, b.Items, plural(b.Items, "photo", "photos"))
+		words = fmt.Sprintf("made for %d %s; uploading %s", b.Items, plural(b.Items, "photo", "photos"), plural(b.Items, "it", "them"))
 	case run.BatchStarted:
-		return fmt.Sprintf("Batch %s started: the platform runs it whether this goes on or not.", event.Batch)
+		words = "started"
 	case run.BatchCancelling:
 		if b.Final() {
 			// Cancelled at once: its end says so.
 			return ""
 		}
-		return fmt.Sprintf("Batch %s: cancelling. Its photos under way end; the rest are not run, at no cost.", event.Batch)
+		words = "cancelling: its photos under way end; the rest are not run, at no cost"
 	case run.BatchEnded:
 		switch {
 		case b.Status == folder.BatchExpired:
-			return fmt.Sprintf("Batch %s expired before it started; the next run sends its photos again.", event.Batch)
+			words = "expired before it started; the next run sends its photos again"
 		case b.Code != "":
-			return fmt.Sprintf("Batch %s stopped, as more than half of its first 50 photos could not be measured: %s. %s. The photos it did not run cost nothing: check the photos, then petiole measure --again sends them.",
-				event.Batch, codeAndReason(b.Code, b.Reason), capitalise(run.BatchWords(b)))
+			words = fmt.Sprintf("stopped, as more than half of its first 50 photos could not be measured: %s. %s. The photos it did not run cost nothing: check the photos, then petiole measure --again sends them.",
+				codeAndReason(b.Code, b.Reason), capitalise(run.BatchWords(b)))
 		case b.Status == folder.BatchCancelled:
-			return fmt.Sprintf("Batch %s was cancelled: %s.", event.Batch, run.BatchWords(b))
+			words = "cancelled: " + counts
+		default:
+			words = "ended: " + counts
 		}
-		return fmt.Sprintf("Batch %s ended: %s.", event.Batch, run.BatchWords(b))
+	default:
+		return ""
 	}
 
-	return ""
+	return event.Batch + "  " + words
 }
 
 // skippedWords says why a batch did not run a photo.

@@ -51,18 +51,22 @@ func TestCheckThenMeasureTheReady(t *testing.T) {
 
 	b.measureCode = b.command(context.Background(), "check", "--plain", "--workflow", "leaf-greenness")
 	b.expect(ExitFailed,
-		" for leaf_greenness, which takes JPEG and PNG up to 1 MB, each photo showing one of 4 pads, each giving a scale and colours: ring-orig-gd, ring-orig-ygdc, ring-4x4-olbm, ring-4x4-kpnw.\n",
+		"Check      for leaf_greenness, which takes JPEG and PNG up to 1 MB\n"+
+			"Pad        one of 4, each giving a scale and colours: ring-orig-gd, ring-orig-ygdc, ring-4x4-olbm, ring-4x4-kpnw\n",
 		"IMG_0006.heic  HEIC; leaf_greenness takes JPEG and PNG\n",
-		"plot 1/IMG_0001.jpg  ready\n",
-		"plot 1/IMG_0002.jpg  retake: This pad has no colour circles\n",
-		"plot 2/IMG_0004.jpg  retake: This pad has no colour circles\n",
-		"Done: 5 sent; 5 checked.\n",
-		filepath.Join(b.dir, "Petiole", photoCheck, "results.csv")+": 5 photos checked; 1 not checked: 1 image_type_not_allowed.\n",
-		"3 of 5 are ready for leaf_greenness; 2 to retake:\n"+
-			"  2  This pad has no colour circles. Use a pad with colour circles: this workflow reads their colours.\n"+
-			"Pads found: Leaf pad, four colours (ring-orig-ygdc) in 3, Leaf pad, no colours (ring-orig) in 2.\n"+
-			"All 5 are ready for calibration.\n"+
-			"All 5 are ready for leaf_area.\n",
+		"  plot 1/IMG_0001.jpg  ready\n",
+		"  plot 1/IMG_0002.jpg  retake  This pad has no colour circles\n",
+		"  plot 2/IMG_0004.jpg  retake  This pad has no colour circles\n",
+		"Done       5 sent: 5 checked\n",
+		"Table      "+filepath.Join("Petiole", photoCheck, "results.csv")+"\n"+
+			"           5 photos checked\n"+
+			"           1 not checked: 1 image_type_not_allowed\n"+
+			"Ready      3 of 5 for leaf_greenness\n"+
+			"Retake     2  This pad has no colour circles. Use a pad with colour circles: this workflow reads their colours.\n"+
+			"Pads       3  ring-orig-ygdc  Leaf pad, four colours\n"+
+			"           2  ring-orig       Leaf pad, no colours\n"+
+			"Also       5 of 5 ready for calibration\n"+
+			"           5 of 5 ready for leaf_area\n",
 	)
 	if made := b.api.madeOf(photoCheck); len(made) != 5 {
 		t.Errorf("the check made analyses of %v", made)
@@ -91,10 +95,10 @@ func TestCheckThenMeasureTheReady(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--plain", "--workflow", "leaf-greenness", "--checked")
 	b.expect(ExitOK,
-		"3  photos to send\n",
+		"3  to send\n",
 		"plot 1/IMG_0002.jpg  its check says to retake it: This pad has no colour circles\n",
 		"plot 2/IMG_0004.jpg  its check says to retake it: This pad has no colour circles\n",
-		"Done: 3 sent; 3 measured.\n",
+		"Done       3 sent: 3 measured\n",
 	)
 	made := b.api.madeOf(greenness)
 	if len(made) != 3 || made["plot 1/IMG_0002.jpg"]+made["plot 2/IMG_0004.jpg"] != 0 {
@@ -150,12 +154,12 @@ func TestCheckEveryPhotoReady(t *testing.T) {
 	for range 2 {
 		b.measureCode = b.command(context.Background(), "check", "--plain")
 		b.expect(ExitOK,
-			" for leaf_area, which takes JPEG and PNG up to 1 MB, each photo showing a calibration pad.\n",
-			": 5 photos checked; 1 not checked: 1 image_type_not_allowed.\nAll 5 are ready for leaf_area.\n",
-			"All 5 are ready for calibration.\n3 of 5 are ready for leaf_greenness.\n",
+			"Check      for leaf_area, which takes JPEG and PNG up to 1 MB\nPad        a calibration pad, in each photo\n",
+			"           5 photos checked\n           1 not checked: 1 image_type_not_allowed\nReady      5 of 5 for leaf_area\n",
+			"Also       5 of 5 ready for calibration\n           3 of 5 ready for leaf_greenness\n",
 		)
 	}
-	if b.output() == "" || !contains(b.output(), "5  checked before\n", "Nothing new to send.\n") {
+	if b.output() == "" || !contains(b.output(), "5  checked before\n", "Sending    nothing: no photo is new\n") {
 		t.Errorf("the second check:\n%s", b.output())
 	}
 	if made := b.api.madeOf(photoCheck); len(made) != 5 || made["plot 1/IMG_0001.jpg"] != 1 {
@@ -171,10 +175,10 @@ func TestCheckForAPad(t *testing.T) {
 
 	b.measureCode = b.command(context.Background(), "check", "--plain", "--pad", "ring-orig-ygdc")
 	b.expect(ExitFailed,
-		"; the pad asked for is ring-orig-ygdc.\n",
-		"plot 1/IMG_0002.jpg  retake: the pad is ring-orig, and ring-orig-ygdc was asked for\n",
-		"plot 1/IMG_0001.jpg  ready\n",
-		"3 of 5 are ready for leaf_area; 2 to retake:\n  2  the pad is not ring-orig-ygdc, which --pad asked for\n",
+		"; --pad asks for ring-orig-ygdc\n",
+		"  plot 1/IMG_0002.jpg  retake  the pad is ring-orig, and ring-orig-ygdc was asked for\n",
+		"  plot 1/IMG_0001.jpg  ready\n",
+		"Ready      3 of 5 for leaf_area\nRetake     2  the pad is not ring-orig-ygdc, which --pad asked for\n",
 	)
 
 	for args, want := range map[[2]string]string{
@@ -196,9 +200,9 @@ func TestCheckASample(t *testing.T) {
 
 	b.measureCode = b.command(context.Background(), "check", "--plain", "--sample", "2")
 	b.expect(ExitOK,
-		"2  photos to send\n",
-		"These are a sample: 2 of the folder's 5 photos, spread through it; petiole check without --sample checks them all.\n",
-		"Both are ready for leaf_area.\n",
+		"2  to send\n",
+		"Sample     2 of the folder's 5 photos, spread through it; petiole check without --sample checks them all\n",
+		"Ready      2 of 2 for leaf_area\n",
 	)
 	if made := b.api.madeOf(photoCheck); len(made) != 2 || made["plot 1/IMG_0001.jpg"]+made["plot 2/IMG_0003.png"] != 2 {
 		t.Errorf("the check made analyses of %v", made)
@@ -234,7 +238,7 @@ func TestMeasureCheckedLeavesWhatWasNotChecked(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--plain", "--checked")
 	b.expect(ExitOK,
-		"4  photos to send\n",
+		"4  to send\n",
 		"plot 1/IMG_0001.jpg  changed since its check: petiole check --workflow leaf_area checks it again\n",
 		"plot 3/new.jpg       not checked: petiole check --workflow leaf_area checks it\n",
 	)
@@ -290,20 +294,22 @@ func contains(text string, parts ...string) bool {
 }
 
 // In a terminal, the check is the live view: a photo to retake is marked
-// as one not measured, f lists it, and the last line counts them; the
-// plain lines after it are the check's.
+// as not ready, in the check's own words, f lists it, and the last line
+// counts those ready; the plain lines after it are the check's.
 func TestCheckLive(t *testing.T) {
 	b := checkBench(t, "plot 1/IMG_0002.jpg", "plot 2/IMG_0004.jpg")
 	b.screen = newFakeScreen(t, 100, 30)
 
 	b.measureCode = b.command(context.Background(), "check", "--workflow", "leaf_greenness")
 	frame := b.screen.last()
-	for _, want := range []string{"photo_check for leaf_greenness", "retake: This pad has no colour circles", "3 ready for leaf_greenness, 2 to retake: f says why. Petiole"} {
+	for _, want := range []string{"photo_check for leaf_greenness", "3 ready  2 not ready", "● ready  - not ready",
+		"  - plot 1/IMG_0002.jpg  retake  This pad has no colour circles", "  ● plot 1/IMG_0001.jpg  ready",
+		"Done. 3 of 5 ready for leaf_greenness: f says why not. Table: " + filepath.Join("Petiole", photoCheck, "results.csv") + ".", "f what is not ready"} {
 		if !contains(frame, want) {
 			t.Errorf("the last frame lacks %q:\n%s", want, frame)
 		}
 	}
-	b.expect(ExitFailed, "3 of 5 are ready for leaf_greenness; 2 to retake:\n", "All 5 are ready for leaf_area.\n")
+	b.expect(ExitFailed, "Ready      3 of 5 for leaf_greenness\n", "           5 of 5 ready for leaf_area\n")
 }
 
 // commands.json has petiole check, its flags and its exit codes, and

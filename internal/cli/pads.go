@@ -81,6 +81,9 @@ func listPads(ctx context.Context, env Env, asJSON bool, ids []string) int {
 	}
 	if len(ids) == 0 && len(pads) > 0 {
 		fmt.Fprintln(env.Stdout)
+		if slices.ContainsFunc(pads, func(pad api.Pad) bool { return pad.Status == api.PadLegacy }) {
+			fmt.Fprintln(env.Stdout, "A legacy pad is "+legacyWords+".")
+		}
 		fmt.Fprintln(env.Stdout, `Print a pad at 100 %, not "fit to page": petiole pads <id> says how to check its size.`)
 	}
 
@@ -125,19 +128,27 @@ func filledPad(pad api.Pad) api.Pad {
 	return pad
 }
 
+// legacyWords say what a legacy pad is.
+const legacyWords = "no longer handed out, and read in a photo as any other"
+
 // printPad writes a pad for a person: its id and name, whether it is
 // handed out, its markers and colours, the workflows that take it, and
 // where to print or buy it. With details, each circle too, and what to
-// check once it is printed.
+// check once it is printed. Among the others a legacy pad says so beside
+// its name, and the list says once what that is.
 func printPad(w io.Writer, pad api.Pad, workflows []string, details bool) {
 	line := func(label, text string) { fmt.Fprintf(w, "  %-11s  %s\n", label, text) }
 	head := pad.ID
 	if pad.Name != "" {
 		head += "  " + pad.Name
 	}
+	legacy := pad.Status == api.PadLegacy
+	if legacy && !details {
+		head += " (legacy)"
+	}
 	fmt.Fprintln(w, head)
-	if pad.Status == api.PadLegacy {
-		line("Status", "legacy: no longer handed out, and read in a photo as any other")
+	if legacy && details {
+		line("Status", "legacy: "+legacyWords)
 	}
 	line("Markers", markerWords(pad.Dictionary))
 	line("Colours", colourWords(pad.Circles))

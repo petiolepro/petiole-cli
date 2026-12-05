@@ -66,7 +66,7 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 
 	b.measureCode = b.measure(ctx)
 
-	b.expect(ExitAgain, "Sending 300 photos in 1 batch of leaf_area", "started: the platform runs it whether this goes on or not.", "Stopped.")
+	b.expect(ExitAgain, "Sending    300 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not\n", "  started\n", "Stopped.")
 	record := b.record()
 	for _, batch := range record.Batches {
 		if batch.Status != "running" {
@@ -82,8 +82,8 @@ func TestAFolderOf300IsMeasuredWithTheTerminalClosedInBetween(t *testing.T) {
 	b.expect(ExitOK, "Folder", "300 photos sent; 300 under way", "Batch", "ended", "300 photos: 300 measured")
 
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "300  still under way from an earlier run: followed, not sent again", "Following 1 batch of an earlier run",
-		"ended: 300 photos: 300 measured.", "results.csv: 300 photos measured, 300 leaves.")
+	b.expect(ExitOK, "300  still under way from an earlier run: followed, not sent again", "Following  1 batch of an earlier run",
+		"ended: 300 measured", "results.csv\n           300 photos measured, 300 leaves\n")
 	if len(b.api.batches) != 1 {
 		t.Fatalf("%d batches were made", len(b.api.batches))
 	}
@@ -127,7 +127,7 @@ func TestUploadsCutShortAreFinishedByTheNextRun(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "40  still under way from an earlier run", "Batch bat_00000000000000000000000001 started", "results.csv: 40 photos measured, 40 leaves.")
+	b.expect(ExitOK, "40  still under way from an earlier run", "Batch      bat_00000000000000000000000001  started\n", "results.csv\n           40 photos measured, 40 leaves\n")
 	if len(b.api.batches) != 1 || b.api.puts != 40 || put != 10 {
 		t.Fatalf("%d batches, %d photos put (%d before)", len(b.api.batches), b.api.puts, put)
 	}
@@ -139,8 +139,8 @@ func TestMoreThan1000PhotosAreSeveralBatches(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background(), "--plain")
 
-	b.expect(ExitOK, "Sending 1001 photos in 2 batches of leaf_area", "ended: 1000 photos: 1000 measured.", "ended: 1 photos: 1 measured.",
-		"results.csv: 1001 photos measured, 1001 leaves.")
+	b.expect(ExitOK, "Sending    1001 photos in 2 batches of leaf_area", "ended: 1000 measured", "ended: 1 measured",
+		"results.csv\n           1001 photos measured, 1001 leaves\n")
 	if statuses := b.api.batchStatuses(); !slices.Equal(statuses, []string{"ended", "ended"}) {
 		t.Fatalf("batches %v", statuses)
 	}
@@ -172,10 +172,10 @@ func TestABatchThatStopsLeavesTheRestForAgain(t *testing.T) {
 	}
 
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, fmt.Sprintf("%d  not run, as a batch stopped before them: --again sends them", stopped), "Nothing new to send.")
+	b.expect(ExitOK, fmt.Sprintf("%d  not run, as a batch stopped before them: --again sends them", stopped), "Sending    nothing: no photo is new\n")
 
 	b.measureCode = b.measure(context.Background(), "--again")
-	b.expect(ExitOK, fmt.Sprintf("%d  photos to send", stopped))
+	b.expect(ExitOK, fmt.Sprintf("%d  to send", stopped))
 	if len(b.api.batches) != 2 {
 		t.Fatalf("%d batches", len(b.api.batches))
 	}
@@ -190,12 +190,12 @@ func TestAPhotoThatDidNotReachItsBatchIsSentAgain(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitAgain, "IMG_0003.jpg  not run: the photo did not reach its batch; the next run sends it again", "ended: 5 photos: 4 measured, 1 not run.",
+	b.expect(ExitAgain, "IMG_0003.jpg  not run: the photo did not reach its batch; the next run sends it again", "ended: 4 measured, 1 not run",
 		"photo_missing")
 
 	b.api.failPuts = nil
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "1  photo to send", "4  measured before", "results.csv: 5 photos measured, 5 leaves.")
+	b.expect(ExitOK, "1  to send", "4  measured before", "results.csv\n           5 photos measured, 5 leaves\n")
 }
 
 // When the organisation's batch photos of the day are used up, the batch
@@ -214,7 +214,7 @@ func TestABatchThatCannotStartTodayWaits(t *testing.T) {
 
 	b.api.batchQuota = 5000
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Batch bat_00000000000000000000000001 started", "results.csv: 5 photos measured, 5 leaves.")
+	b.expect(ExitOK, "Batch      bat_00000000000000000000000001  started\n", "results.csv\n           5 photos measured, 5 leaves\n")
 	if len(b.api.batches) != 1 || b.api.puts != 5 {
 		t.Fatalf("%d batches, %d put", len(b.api.batches), b.api.puts)
 	}
@@ -230,7 +230,7 @@ func TestAPhotoDeepInFoldersIsMeasuredInABatch(t *testing.T) {
 
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "results.csv: 2 photos measured, 2 leaves.")
+	b.expect(ExitOK, "results.csv\n           2 photos measured, 2 leaves\n")
 	if entry := b.record().Photos[deep]; entry == nil || entry.Status != folder.StatusSucceeded || entry.Leaves == nil {
 		t.Fatalf("the deep photo is recorded %+v", entry)
 	}
@@ -256,7 +256,7 @@ func TestAnAPIThatCannotSayItHasBatchesIsSentNothing(t *testing.T) {
 
 	b.api.batchesDown = false
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area", "results.csv: 3 photos measured, 3 leaves.")
+	b.expect(ExitOK, "Sending    3 photos in 1 batch of leaf_area", "results.csv\n           3 photos measured, 3 leaves\n")
 }
 
 // A folder sent with a key of another organisation: this key's API has

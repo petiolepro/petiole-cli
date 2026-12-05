@@ -86,6 +86,10 @@ type Model struct {
 	failures bool
 	// Color says the lines may carry the terminal's colours.
 	Color bool
+	// Good and Bad name the two ends of a photo that the view counts and
+	// marks: "measured" and "not measured" when they are empty; a check's
+	// are "ready" and "not ready".
+	Good, Bad string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -109,6 +113,21 @@ func NewModel(title, folder string, check []string, rels []string) *Model {
 	}
 
 	return m
+}
+
+// good and bad are the words of a photo's two ends.
+func (m *Model) good() string {
+	if m.Good != "" {
+		return m.Good
+	}
+	return stateWords[Measured]
+}
+
+func (m *Model) bad() string {
+	if m.Bad != "" {
+		return m.Bad
+	}
+	return stateWords[NotMeasured]
 }
 
 func (m *Model) now() time.Time {
@@ -257,8 +276,8 @@ func (m *Model) totals(counts map[State]int) []seg {
 			segs = append(segs, seg{text: fmt.Sprintf("%d %s", n, words), style: style})
 		}
 	}
-	add(counts[Measured], "measured", green)
-	add(counts[NotMeasured], "not measured", yellow)
+	add(counts[Measured], m.good(), green)
+	add(counts[NotMeasured], m.bad(), yellow)
 	add(counts[Failed]+counts[NotSent], "failed or not sent", red)
 	add(counts[Sending]+counts[Queued]+counts[Running]+counts[Reading], "under way", cyan)
 	add(counts[Waiting], "waiting", dim)
@@ -306,7 +325,7 @@ func (m *Model) strip(d *drawing, height int) []string {
 	if len(m.photos) == 0 {
 		return nil
 	}
-	legend := d.line(seg{text: "● measured  - not measured  × failed  ○ under way  · waiting", style: dim})
+	legend := d.line(seg{text: "● " + m.good() + "  - " + m.bad() + "  × failed  ○ under way  · waiting", style: dim})
 	perLine := max(10, d.width-2)
 	rows := (len(m.photos) + perLine - 1) / perLine
 	if rows <= stripRows && height >= 20 {
@@ -380,8 +399,17 @@ func (m *Model) photoList(d *drawing, room int) []string {
 		if len(lines) >= room {
 			break
 		}
+		// A photo that ended, measured or not, says what was found: its
+		// mark says which.
 		words := stateWords[p.state]
-		if p.detail != "" {
+		switch {
+		case p.detail == "":
+			if p.state == Measured || p.state == NotMeasured {
+				words = map[State]string{Measured: m.good(), NotMeasured: m.bad()}[p.state]
+			}
+		case p.state == Measured || p.state == NotMeasured:
+			words = p.detail
+		default:
 			words += ": " + p.detail
 		}
 		if p.state.inFlight() && !p.since.IsZero() {
@@ -421,7 +449,7 @@ func (m *Model) table(d *drawing, room int) []string {
 
 // failureList is what was not measured, and why, the latest first.
 func (m *Model) failureList(d *drawing, room int) []string {
-	lines := []string{d.line(seg{text: "Not measured", style: bold}, seg{text: fmt.Sprintf("  %d %s; f to go back", len(m.problems), plural(len(m.problems), "photo", "photos")), style: dim})}
+	lines := []string{d.line(seg{text: strings.ToUpper(m.bad()[:1]) + m.bad()[1:], style: bold}, seg{text: fmt.Sprintf("  %d %s; f to go back", len(m.problems), plural(len(m.problems), "photo", "photos")), style: dim})}
 	if len(m.problems) == 0 {
 		return append(lines, d.line(seg{text: "  none so far", style: dim}))
 	}
@@ -443,14 +471,25 @@ func (m *Model) failureList(d *drawing, room int) []string {
 
 // footer is the word of the moment, and the keys.
 func (m *Model) footer(d *drawing) []string {
+	failures := "f what was " + m.bad()
+	if m.Bad != "" {
+		failures = "f what is " + m.bad()
+	}
 	keys := map[Phase]string{
 		Ready:    "Enter send   q leave",
-		Going:    "q stop   c cancel   f what was not measured   o open the folder of results",
+		Going:    "q stop   c cancel   " + failures + "   o open the folder of results",
 		Stopping: "stopping: what was sent is kept",
-		Done:     "q leave   f what was not measured   o open the folder of results",
+		Done:     "q leave   " + failures + "   o open the folder of results",
 	}[m.phase]
 
-	return []string{d.line(seg{text: m.message, style: bold}), d.line(seg{text: keys, style: dim})}
+	// The word of the moment goes on to a second line sooner than it is
+	// cut.
+	var lines []string
+	for _, text := range wrap(m.message, d.width, 2) {
+		lines = append(lines, d.line(seg{text: text, style: bold}))
+	}
+
+	return append(lines, d.line(seg{text: keys, style: dim}))
 }
 
 // The styles of a segment.
@@ -495,6 +534,23 @@ func (d *drawing) line(segs ...seg) string {
 	}
 
 	return b.String()
+}
+
+// wrap breaks text at its spaces into at most most lines no wider than
+// width; what is left over stays on the last, for line to cut.
+func wrap(text string, width, most int) []string {
+	lines := []string{}
+	for len(lines) < most-1 && utf8.RuneCountInString(text) > width {
+		runes := []rune(text)
+		at := strings.LastIndex(string(runes[:width+1]), " ")
+		if at <= 0 {
+			break
+		}
+		lines = append(lines, text[:at])
+		text = text[at+1:]
+	}
+
+	return append(lines, text)
 }
 
 // cut shortens text to n runes, its last an ellipsis.

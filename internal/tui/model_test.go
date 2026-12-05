@@ -92,7 +92,7 @@ func TestARunOf100IsSeenWhole(t *testing.T) {
 		"● measured  - not measured  × failed  ○ under way  · waiting",
 		"Photos",
 		"  ◦ plot 1/IMG_0051.jpg  running: step 2 of 5 (0:48)",
-		"  - plot 3/IMG_0050.jpg  not measured: The photo does not show the calibration pad (no_markers)",
+		"  - plot 3/IMG_0050.jpg  The photo does not show the calibration pad (no_markers)",
 		"Table  the last",
 		"  plot 2/IMG_0049.jpg     2      31.20         23.00       201.33",
 		"Sending 100 photos as analyses of leaf_area_v1, up to 8 at a time.",

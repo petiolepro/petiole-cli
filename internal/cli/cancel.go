@@ -151,7 +151,7 @@ func (s *session) cancel(ctx context.Context, ids []string) int {
 	fmt.Fprintf(env.Stdout, "Cancelling %s of %s, in %s.\n", plural(len(ids), "batch "+ids[0], fmt.Sprintf("%d batches", len(ids))), folder.Name(s.workflow.ID), s.record.Root())
 	result := s.execute(ctx, func(event run.Event) {
 		if words := batchLine(event); words != "" {
-			fmt.Fprintln(env.Stdout, words)
+			row(env.Stdout, "Batch", words)
 		}
 	})
 	summary, err := s.finish(result)

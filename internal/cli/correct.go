@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"text/tabwriter"
 
 	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/folder"
@@ -74,11 +73,13 @@ func runCorrect(ctx context.Context, env Env, o correctOptions, paths []string) 
 	return s.plainRun(ctx)
 }
 
-// firstLine says what the run is, and what the pictures it writes are for.
-func (c *correcting) firstLine(s *session, where string) string {
-	return fmt.Sprintf("Correcting the colours of the photos in %s with %s, which takes %s up to %s. "+
-		"The pictures it writes, in %s, are for looking at and for other tools: petiole measures the photos as they were sent, and sends nothing of %s.",
-		where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes), filepath.Join(folder.Out, folder.CorrectedDir), folder.Out)
+// head says what the run is, and what the pictures it writes are for.
+func (c *correcting) head(s *session) [][2]string {
+	return [][2]string{
+		{"Correct", "with " + takesWords(folder.Name(s.workflow.ID), s.takes.Types, s.takes.MaxBytes)},
+		{"Writes", fmt.Sprintf("%s, for looking at and for other tools: petiole measures the photos as they were sent, and sends nothing of %s",
+			filepath.Join(folder.Out, folder.CorrectedDir), folder.Out)},
+	}
 }
 
 // line says what the calibration read of the pad: the correction it makes,
@@ -215,24 +216,24 @@ func (c *correcting) printEnd(s *session, summary folder.Summary) int {
 	if c.png {
 		format = "PNG"
 	}
+	out := filepath.Join(s.check.Root, folder.Out)
 	if c.written > 0 {
-		fmt.Fprintf(w, "The photos, upright, their colours corrected, are in %s: %d %s, as %s.\n",
-			filepath.Join(s.check.Root, folder.Out, folder.CorrectedDir), c.written, plural(c.written, "photo", "photos"), format)
+		row(w, "Corrected", fmt.Sprintf("%d %s in %s: upright, as %s", c.written, plural(c.written, "photo", "photos"), near(filepath.Join(out, folder.CorrectedDir)), format))
 	}
 	if c.flattened > 0 {
-		fmt.Fprintf(w, "The pad's plane, seen from straight above at %d pixels to the millimetre, %d mm each way from its centre, is in %s: %d %s.\n",
-			picture.PixelsPerMM, picture.HalfMM, filepath.Join(s.check.Root, folder.Out, folder.FlattenedDir), c.flattened, plural(c.flattened, "photo", "photos"))
+		row(w, "Flattened", fmt.Sprintf("%d %s in %s: the pad's plane from straight above, %d pixels to the millimetre, %d mm each way from its centre",
+			c.flattened, plural(c.flattened, "photo", "photos"), near(filepath.Join(out, folder.FlattenedDir)), picture.PixelsPerMM, picture.HalfMM))
 	}
 	if n := len(c.noPlane); n > 0 {
-		fmt.Fprintf(w, "%d %s no plane of the pad, whose markers were not fitted: %s.\n", n, plural(n, "photo has", "photos have"), strings.Join(c.noPlane, ", "))
+		row(w, "No plane", fmt.Sprintf("%d %s, whose pad's markers were not fitted: %s", n, plural(n, "photo", "photos"), strings.Join(c.noPlane, ", ")))
 	}
 	if n := len(c.notWritten); n > 0 {
-		fmt.Fprintf(w, "%d %s not corrected:\n", n, plural(n, "photo was", "photos were"))
-		rows := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		for _, left := range c.notWritten {
-			fmt.Fprintf(rows, "  %s\t%s\n", left.Rel, left.Reason)
+		indent := countRows(w, "Left out", []counted{{n, "not corrected"}})
+		list := make([][2]string, n)
+		for i, left := range c.notWritten {
+			list[i] = [2]string{left.Rel, left.Reason}
 		}
-		rows.Flush()
+		listRows(w, indent+2, list)
 		return ExitFailed
 	}
 	if c.written == 0 {
@@ -244,9 +245,9 @@ func (c *correcting) printEnd(s *session, summary folder.Summary) int {
 }
 
 func (c *correcting) doneWords(s *session, summary folder.Summary) string {
-	words := fmt.Sprintf("%d corrected, in %s", c.written, filepath.Join(folder.Out, folder.CorrectedDir))
+	words := fmt.Sprintf("%d corrected, in %s", c.written, near(filepath.Join(s.check.Root, folder.Out, folder.CorrectedDir)))
 	if n := len(c.notWritten); n > 0 {
-		words += fmt.Sprintf("; %d not: f says why, as the lines after do", n)
+		words += fmt.Sprintf("; %d not: the lines after say why", n)
 	}
 
 	return words + "."
@@ -254,6 +255,11 @@ func (c *correcting) doneWords(s *session, summary folder.Summary) string {
 
 func (c *correcting) commandWords() runWords {
 	return runWords{"petiole correct", "measured", "not measured"}
+}
+
+// ends: a photo whose pad's colours can correct it, or not.
+func (c *correcting) ends() (string, string) {
+	return "usable", "not usable"
 }
 
 func (c *correcting) title(s *session) string {

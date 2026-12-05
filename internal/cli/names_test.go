@@ -22,8 +22,8 @@ func TestAWorkflowIsCalledByItsName(t *testing.T) {
 	ctx := context.Background()
 	b := fixtureBench(t)
 	b.measureCode = b.measure(ctx, "--workflow", "leaf-area")
-	b.expect(ExitOK, "for leaf_area, which takes JPEG and PNG up to 1 MB.", "in 1 batch of leaf_area;", "HEIC; leaf_area takes JPEG and PNG",
-		"results.csv: 3 photos measured, 4 leaves")
+	b.expect(ExitOK, "Workflow   leaf_area, which takes JPEG and PNG up to 1 MB\n", "in 1 batch of leaf_area;", "HEIC; leaf_area takes JPEG and PNG",
+		"results.csv\n           3 photos measured, 4 leaves\n")
 	if strings.Contains(b.stdout.String(), folder.LeafArea) {
 		t.Errorf("the lines name the workflow by its id:\n%s", b.stdout.String())
 	}
@@ -33,10 +33,10 @@ func TestAWorkflowIsCalledByItsName(t *testing.T) {
 
 	for _, word := range []string{"image-quality", "image_quality", imageQuality} {
 		b.measureCode = b.measure(ctx, "--workflow", word, "--dry-run")
-		b.expect(ExitOK, "for image_quality, which takes JPEG and PNG up to 1 MB.", "A run would send 5 photos in 1 batch of image_quality.")
+		b.expect(ExitOK, "Workflow   image_quality, which takes JPEG and PNG up to 1 MB\n", "a run would send 5 photos in 1 batch of image_quality\n")
 	}
 	b.measureCode = b.measure(ctx, "--workflow", "image-quality")
-	b.expect(ExitOK, "Done: 5 sent; 5 measured.", filepath.Join(b.dir, "Petiole", imageQuality, "results.csv"))
+	b.expect(ExitOK, "Done       5 sent: 5 measured", "Table      "+filepath.Join("Petiole", imageQuality, "results.csv")+"\n")
 
 	b.measureCode = b.command(ctx, "status", "--workflow", "image-quality")
 	b.expect(ExitOK, "           image_quality: 5 photos sent; 5 measured")
@@ -60,7 +60,7 @@ func TestAVersionThatChangedBetweenTwoRunsIsSaid(t *testing.T) {
 	ctx := context.Background()
 	b := fixtureBench(t)
 	b.measureCode = b.measure(ctx)
-	b.expect(ExitOK, "results.csv: 3 photos measured, 4 leaves")
+	b.expect(ExitOK, "results.csv\n           3 photos measured, 4 leaves\n")
 	if strings.Contains(b.stdout.String(), "live now") {
 		t.Errorf("one version, and versions said:\n%s", b.stdout.String())
 	}
@@ -69,7 +69,7 @@ func TestAVersionThatChangedBetweenTwoRunsIsSaid(t *testing.T) {
 	b.photo("plot 3/IMG_0007.jpg", "")
 	b.measureCode = b.measure(ctx)
 	b.expect(ExitOK,
-		"1  photo to send",
+		"1  to send",
 		"1  not measured by an earlier version of the measurement, and not sent again: the version live now may measure them",
 		"leaf_area measured 3 of these photos with version 1.0.0, and 1 with 1.1.0, the version live now.\n"+
 			"leaf_area did not measure 2 of these photos with version 1.0.0; 1.1.0, live now, may measure them.\n"+

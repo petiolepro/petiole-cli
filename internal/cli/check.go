@@ -3,11 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/petiolepro/petiole-cli/internal/api"
 	"github.com/petiolepro/petiole-cli/internal/folder"
@@ -153,26 +151,33 @@ func (c *checking) chooseTarget(ctx context.Context, s *session, name string, wo
 	return true, ExitOK
 }
 
-// firstLine says what the check is for: the folder, the workflow, what it
-// takes and what its photos must show of a pad.
-func (c *checking) firstLine(s *session, where string) string {
-	line := fmt.Sprintf("Checking %s for %s, which takes %s up to %s", where, c.slug, folder.TypeNames(c.target.Inputs.MimeTypes), folder.Size(c.target.Inputs.MaxSizeBytes))
+// head says what the check is for: the workflow and what it takes, then
+// what its photos must show of a pad.
+func (c *checking) head(s *session) [][2]string {
+	head := [][2]string{{"Check", "for " + takesWords(c.slug, c.target.Inputs.MimeTypes, c.target.Inputs.MaxSizeBytes)}}
+	var pad string
 	needs := c.target.Inputs.Pad
 	switch {
 	case needs != nil && len(needs.Designs) == 1:
-		line += fmt.Sprintf(", each photo showing the pad %s, %s", needs.Designs[0], needsWords(needs.Needs))
+		pad = fmt.Sprintf("%s, for %s", needs.Designs[0], needsWords(needs.Needs))
 	case needs != nil && len(needs.Designs) <= 4:
-		line += fmt.Sprintf(", each photo showing one of %d pads, each giving %s: %s", len(needs.Designs), needsWords(needs.Needs), strings.Join(needs.Designs, ", "))
+		pad = fmt.Sprintf("one of %d, each giving %s: %s", len(needs.Designs), needsWords(needs.Needs), strings.Join(needs.Designs, ", "))
 	case needs != nil:
-		line += fmt.Sprintf(", each photo showing one of %d pads, each giving %s (petiole pads lists them)", len(needs.Designs), needsWords(needs.Needs))
+		pad = fmt.Sprintf("one of %d, each giving %s (petiole pads lists them)", len(needs.Designs), needsWords(needs.Needs))
 	case c.target.Inputs.RequiresCalibrationPad:
-		line += ", each photo showing a calibration pad"
+		pad = "a calibration pad, in each photo"
 	}
 	if c.pad != "" {
-		line += "; the pad asked for is " + c.pad
+		if pad != "" {
+			pad += "; "
+		}
+		pad += "--pad asks for " + c.pad
+	}
+	if pad != "" {
+		head = append(head, [2]string{"Pad", pad})
 	}
 
-	return line + "."
+	return head
 }
 
 // needsWords says what a workflow needs of a pad: "a scale and colours".
@@ -221,6 +226,10 @@ func (c *checking) finish(s *session, why []folder.Left) (folder.Summary, error)
 
 func (c *checking) commandWords() runWords {
 	return runWords{"petiole check", "checked", "not checked"}
+}
+
+func (c *checking) ends() (string, string) {
+	return verdictReady, "not " + verdictReady
 }
 
 func (c *checking) title(s *session) string {
@@ -281,32 +290,35 @@ func (c *checking) judge(objects []folder.Object) readiness {
 	return r
 }
 
-// words say a photo's readiness in a line: "ready", or "retake:" and its
-// reasons in the registry's words; its warnings after, in brackets.
+// words say a photo's readiness in a line: "ready", or "retake" and its
+// reasons in the registry's words, one verdict under another down the
+// lines; its warnings after, each said a warning.
 func (c *checking) words(r readiness) string {
 	if !r.found {
-		return "checked; the check says nothing of " + c.slug
+		return "the check says nothing of " + c.slug
 	}
-	words := verdictReady
+	var each []string
 	if !r.ready {
-		var each []string
 		for _, reason := range r.reasons {
 			each = append(each, c.label(reason))
 		}
 		if r.otherPad != "" {
 			each = append(each, c.otherPadWords(r.otherPad))
 		}
-		words = codeRetake + ": " + strings.Join(each, "; ")
 	}
-	if len(r.warnings) > 0 {
-		labels := make([]string, len(r.warnings))
-		for i, warning := range r.warnings {
-			labels[i] = c.registry.Words(readinessObject, "warnings", warning).Label
-		}
-		words += " (" + strings.Join(labels, "; ") + ")"
+	for _, warning := range r.warnings {
+		each = append(each, "warning: "+c.warning(warning))
+	}
+	verdict := verdictReady
+	if !r.ready {
+		verdict = codeRetake
 	}
 
-	return words
+	return strings.TrimRight(fmt.Sprintf("%-*s  %s", len(codeRetake), verdict, strings.Join(each, "; ")), " ")
+}
+
+func (c *checking) warning(warning string) string {
+	return c.registry.Words(readinessObject, "warnings", warning).Label
 }
 
 func (c *checking) label(reason string) string {
@@ -418,113 +430,107 @@ func (c *checking) results(s *session) [][]folder.Object {
 }
 
 // printEnd says what the check found: the table; how many photos are ready
-// for the workflow and how many to retake; each reason with how many it
-// sends back and what to do; the pads found; and how the photos stand for
-// every other workflow the check names. It returns 1 when a photo checked
-// is not ready, or none was checked.
+// for the workflow; each reason to retake one, with how many it sends back
+// and what to do; each warning; the pads found; and how the photos stand
+// for every other workflow the check names. It returns 1 when a photo
+// checked is not ready, or none was checked.
 func (c *checking) printEnd(s *session, summary folder.Summary) int {
 	w := s.env.Stdout
-	fmt.Fprintln(w, c.tableWords(summary))
+	row(w, "Table", near(summary.Path))
+	for _, line := range c.tableLines(summary) {
+		row(w, "", line)
+	}
 	results := c.results(s)
 	if len(results) == 0 {
 		fmt.Fprintln(w, "No photo was checked.")
 		return ExitFailed
 	}
 	if c.sampled > 0 {
-		fmt.Fprintf(w, "These are a sample: %d of the folder's %d photos, spread through it; petiole check without --sample checks them all.\n", c.sample, c.sampled)
+		row(w, "Sample", fmt.Sprintf("%d of the folder's %d photos, spread through it; petiole check without --sample checks them all", c.sample, c.sampled))
 	}
 
-	ready, why, order := 0, map[string]int{}, []string{}
-	count := func(reason string) {
-		if why[reason] == 0 {
-			order = append(order, reason)
-		}
-		why[reason]++
+	// tally counts what the photos say, each thing in the order it was
+	// first said.
+	type tally struct {
+		n     map[string]int
+		order []string
 	}
-	pads, none, padOrder := map[string]int{}, 0, []string{}
+	count := func(t *tally, what string) {
+		if t.n == nil {
+			t.n = map[string]int{}
+		}
+		if t.n[what] == 0 {
+			t.order = append(t.order, what)
+		}
+		t.n[what]++
+	}
+	rows := func(t tally, words func(string) string) []counted {
+		sort.SliceStable(t.order, func(i, j int) bool { return t.n[t.order[i]] > t.n[t.order[j]] })
+		rows := make([]counted, len(t.order))
+		for i, what := range t.order {
+			rows[i] = counted{t.n[what], words(what)}
+		}
+		return rows
+	}
+	var why, warnings, pads tally
+	ready := 0
 	for _, objects := range results {
 		r := c.judge(objects)
 		switch {
 		case r.ready:
 			ready++
 		case !r.found:
-			count(codeNotChecked)
+			count(&why, codeNotChecked)
 		}
 		for _, reason := range r.reasons {
 			if !r.ready {
-				count(reason)
+				count(&why, reason)
 			}
 		}
 		if r.otherPad != "" {
-			count(codeOtherPad)
+			count(&why, codeOtherPad)
 		}
-		switch design := padOf(objects); {
-		case design == "":
-			none++
-		default:
-			if pads[design] == 0 {
-				padOrder = append(padOrder, design)
-			}
-			pads[design]++
+		for _, warning := range r.warnings {
+			count(&warnings, warning)
 		}
+		count(&pads, padOf(objects))
 	}
 	n := len(results)
-	if ready == n {
-		fmt.Fprintf(w, "%s ready for %s.\n", allWords(n), c.slug)
-	} else {
-		fmt.Fprintf(w, "%d of %d %s ready for %s; %d to retake:\n", ready, n, plural(n, "is", "are"), c.slug, n-ready)
-		sort.SliceStable(order, func(i, j int) bool { return why[order[i]] > why[order[j]] })
-		rows := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		for _, reason := range order {
-			fmt.Fprintf(rows, "  %d\t%s\n", why[reason], c.reasonWords(reason))
-		}
-		rows.Flush()
-	}
+	row(w, "Ready", fmt.Sprintf("%d of %d for %s", ready, n, c.slug))
+	countRows(w, "Retake", rows(why, c.reasonWords))
+	countRows(w, "Warnings", rows(warnings, c.warning))
 
-	sort.SliceStable(padOrder, func(i, j int) bool { return pads[padOrder[i]] > pads[padOrder[j]] })
-	var found []string
-	for _, design := range padOrder {
-		name := design
-		if pad, known := c.pads[design]; known && pad.Name != "" {
-			name = pad.Name + " (" + design + ")"
-		}
-		found = append(found, fmt.Sprintf("%s in %d", name, pads[design]))
+	// The pads by their ids, their names beside them; the photos without
+	// one last.
+	none := pads.n[""]
+	pads.order = slices.DeleteFunc(pads.order, func(design string) bool { return design == "" })
+	width := 0
+	for _, design := range pads.order {
+		width = max(width, len(design))
 	}
-	if none > 0 {
-		found = append(found, fmt.Sprintf("none in %d", none))
-	}
-	fmt.Fprintf(w, "Pads found: %s.\n", strings.Join(found, ", "))
+	found := rows(pads, func(design string) string {
+		return strings.TrimRight(fmt.Sprintf("%-*s  %s", width, design, c.pads[design].Name), " ")
+	})
+	countRows(w, "Pads", append(found, counted{none, "no pad found"}))
 
-	for _, slug := range c.named(s)[1:] {
+	for i, slug := range c.named(s)[1:] {
 		others := 0
 		for _, objects := range results {
 			if r := readinessOf(objects, slug); r.found && r.ready {
 				others++
 			}
 		}
-		if others == n {
-			fmt.Fprintf(w, "%s ready for %s.\n", allWords(n), slug)
-		} else {
-			fmt.Fprintf(w, "%d of %d %s ready for %s.\n", others, n, plural(n, "is", "are"), slug)
+		label := ""
+		if i == 0 {
+			label = "Also"
 		}
+		row(w, label, fmt.Sprintf("%d of %d ready for %s", others, n, slug))
 	}
 	if ready < n {
 		return ExitFailed
 	}
 
 	return ExitOK
-}
-
-// allWords says all of n photos: "The photo is", "Both are", "All 12 are".
-func allWords(n int) string {
-	switch n {
-	case 1:
-		return "The photo is"
-	case 2:
-		return "Both are"
-	}
-
-	return fmt.Sprintf("All %d are", n)
 }
 
 // reasonWords say a reason to retake a photo, and what to do about it, in
@@ -544,24 +550,19 @@ func (c *checking) reasonWords(reason string) string {
 	return words.Label + ". " + words.Hint
 }
 
-// tableWords is the table's line: where it is, the photos checked and
-// those not, by why.
-func (c *checking) tableWords(summary folder.Summary) string {
-	text := fmt.Sprintf("%s: %d %s checked", summary.Path, summary.Measured, plural(summary.Measured, "photo", "photos"))
-	if summary.NotMeasured == 0 {
-		return text + "."
-	}
-	codes := sortedKeys(summary.Why)
-	sort.SliceStable(codes, func(i, j int) bool { return summary.Why[codes[i]] > summary.Why[codes[j]] })
-	var why []string
-	for _, code := range codes {
-		why = append(why, fmt.Sprintf("%d %s", summary.Why[code], code))
+// tableLines say what the check's table holds, under where it is: the
+// photos checked, then those not, by why.
+func (c *checking) tableLines(summary folder.Summary) []string {
+	lines := []string{fmt.Sprintf("%d %s checked", summary.Measured, plural(summary.Measured, "photo", "photos"))}
+	if summary.NotMeasured > 0 {
+		lines = append(lines, fmt.Sprintf("%d not checked: %s", summary.NotMeasured, whyWords(summary.Why)))
 	}
 
-	return fmt.Sprintf("%s; %d not checked: %s.", text, summary.NotMeasured, strings.Join(why, ", "))
+	return lines
 }
 
-// doneWords is the check's last line in the live view.
+// doneWords is the check's last line in the live view: how many photos
+// are ready, and where the table is.
 func (c *checking) doneWords(s *session, summary folder.Summary) string {
 	results := c.results(s)
 	ready := 0
@@ -570,18 +571,15 @@ func (c *checking) doneWords(s *session, summary folder.Summary) string {
 			ready++
 		}
 	}
-	table := c.tableWords(summary)
-	if rel, err := filepath.Rel(s.check.Root, summary.Path); err == nil {
-		table = strings.Replace(table, summary.Path, rel, 1)
-	}
+	table := "Table: " + near(summary.Path) + "."
 	switch {
 	case len(results) == 0:
-		return table
+		return "No photo was checked. " + table
 	case ready == len(results):
-		return fmt.Sprintf("%s ready for %s. %s", allWords(len(results)), c.slug, table)
+		return fmt.Sprintf("%d of %d ready for %s. %s", ready, len(results), c.slug, table)
 	}
 
-	return fmt.Sprintf("%d ready for %s, %d to retake: f says why. %s", ready, c.slug, len(results)-ready, table)
+	return fmt.Sprintf("%d of %d ready for %s: f says why not. %s", ready, len(results), c.slug, table)
 }
 
 // keepChecked keeps of the photos to send those whose latest check said

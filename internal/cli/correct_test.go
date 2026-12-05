@@ -101,14 +101,16 @@ func TestCorrectAFolder(t *testing.T) {
 
 	b.measureCode = b.command(context.Background(), "correct", "--plain", "--flatten")
 	b.expect(ExitFailed,
-		"with color_calibration, which takes JPEG and PNG up to 20 MB. The pictures it writes, in "+filepath.Join("Petiole", "corrected")+", are for looking at and for other tools",
-		"disc.jpg  Corrected by the pad's white alone\n",
-		"clipped.jpg  retake: The pad's white is washed out\n",
-		"The photos, upright, their colours corrected, are in "+filepath.Join(b.dir, "Petiole", "corrected")+": 1 photo, as JPEG at quality 95.\n",
-		"The pad's plane, seen from straight above at 10 pixels to the millimetre, 80 mm each way from its centre, is in "+filepath.Join(b.dir, "Petiole", "flattened")+": 1 photo.\n",
-		"2 photos were not corrected:\n"+
-			"  clipped.jpg  retake: The pad's white is washed out\n"+
-			"  p3.jpg       its colours are in Display P3, not sRGB, and petiole cannot turn them to sRGB as the platform did before it read the pad\n",
+		"Correct    with color_calibration, which takes JPEG and PNG up to 20 MB\n"+
+			"Writes     "+filepath.Join("Petiole", "corrected")+", for looking at and for other tools: petiole measures the photos as they were sent, and sends nothing of Petiole\n",
+		"  disc.jpg     Corrected by the pad's white alone\n",
+		"  clipped.jpg  retake: The pad's white is washed out\n",
+		"           3 photos checked\n           calibration pad: 2 calibrated\n           colour reference: 2 usable, 1 retake\n",
+		"Corrected  1 photo in "+filepath.Join("Petiole", "corrected")+": upright, as JPEG at quality 95\n",
+		"Flattened  1 photo in "+filepath.Join("Petiole", "flattened")+": the pad's plane from straight above, 10 pixels to the millimetre, 80 mm each way from its centre\n",
+		"Left out   2  not corrected\n"+
+			"                clipped.jpg  retake: The pad's white is washed out\n"+
+			"                p3.jpg       its colours are in Display P3, not sRGB, and petiole cannot turn them to sRGB as the platform did before it read the pad\n",
 	)
 	for _, rel := range []string{"clipped.jpg", "p3.jpg"} {
 		if _, err := os.Stat(filepath.Join(b.dir, "Petiole", "corrected", rel)); !os.IsNotExist(err) {
@@ -133,7 +135,7 @@ func TestCorrectAFolder(t *testing.T) {
 
 	// measure sends the three photos, and nothing of Petiole.
 	b.measureCode = b.measure(context.Background(), "--plain", "--dry-run")
-	b.expect(ExitOK, "3  photos to send\n")
+	b.expect(ExitOK, "3  to send\n")
 
 	// Again: nothing sent, nothing written again, the same said.
 	info, err := os.Stat(filepath.Join(b.dir, "Petiole", "corrected", "disc.jpg"))
@@ -142,7 +144,7 @@ func TestCorrectAFolder(t *testing.T) {
 	}
 	time.Sleep(10 * time.Millisecond)
 	b.measureCode = b.command(context.Background(), "correct", "--plain", "--flatten")
-	b.expect(ExitFailed, "Nothing new to send.\n", ": 1 photo, as JPEG at quality 95.\n", "2 photos were not corrected:\n")
+	b.expect(ExitFailed, "Sending    nothing: no photo is new\n", ": upright, as JPEG at quality 95\n", "Left out   2  not corrected\n")
 	if again, _ := os.Stat(filepath.Join(b.dir, "Petiole", "corrected", "disc.jpg")); !again.ModTime().Equal(info.ModTime()) {
 		t.Error("the corrected photo was written again")
 	}
@@ -158,7 +160,7 @@ func TestCorrectAsPNG(t *testing.T) {
 	b.file("disc.jpg", discPhoto(t, ""))
 
 	b.measureCode = b.command(context.Background(), "correct", "--plain", "--png")
-	b.expect(ExitOK, ": 1 photo, as PNG.\n")
+	b.expect(ExitOK, ": upright, as PNG\n")
 	file, err := os.Open(filepath.Join(b.dir, "Petiole", "corrected", "disc.jpg.png"))
 	if err != nil {
 		t.Fatal(err)

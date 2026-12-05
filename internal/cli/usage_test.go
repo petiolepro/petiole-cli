@@ -39,7 +39,7 @@ func TestUsageSaysEachDaysAnalysesAndWhatIsLeftOfToday(t *testing.T) {
 2026-12-04
   leaf_area    64 ended: 40 succeeded, 22 cancelled, 2 failed
 91 analyses of this key ended from 2026-12-03 to 2026-12-04, UTC.
-Today, UTC, this key has made 64 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 4,936 are left.
+Today: 64 analyses made, 4,936 left of the 5,000 batch photos a day (UTC; the platform's default).
 `
 	if f.stdout.String() != want {
 		t.Errorf("usage:\n%s\nnot\n%s", f.stdout.String(), want)
@@ -68,7 +68,7 @@ func TestUsageOfOtherDays(t *testing.T) {
 
 	f.usage, f.noBatches = "", true
 	if code := f.run("usage"); code != ExitOK || f.stdout.String() != "No analysis of this key ended on 2026-12-10, UTC.\n"+
-		"Today, UTC, this key has made 0 of the 500 analyses a day it may make (the platform's default), so 500 are left.\n" {
+		"Today: 0 analyses made, 500 left of the 500 analyses a day (UTC; the platform's default).\n" {
 		t.Errorf("none, today: exit %d\n%s", code, f.output())
 	}
 	f.run("usage", "--json")

@@ -57,14 +57,14 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 		batch = id
 	}
 	b.expect(ExitOK, "Cancelling batch "+batch+" of leaf_area, in "+b.dir+".",
-		"Batch "+batch+": cancelling. Its photos under way end; the rest are not run, at no cost.",
-		"Batch "+batch+" was cancelled: 300 photos: ")
+		"Batch      "+batch+"  cancelling: its photos under way end; the rest are not run, at no cost\n",
+		"Batch      "+batch+"  cancelled: ")
 	measured, notRun := cancelledCounts(t, b.stdout.String())
 	if measured != 50 || notRun != 250 {
 		t.Fatalf("%d measured and %d not run:\n%s", measured, notRun, b.output())
 	}
 	b.expect(ExitOK, fmt.Sprintf("The %d photos not run cost nothing; petiole measure sends them again.", notRun),
-		fmt.Sprintf("results.csv: %d photos measured, %d leaves; %d not measured: %d batch_cancelled.", measured, measured, notRun, notRun))
+		fmt.Sprintf("results.csv\n           %d photos measured, %d leaves\n           %d not measured: %d batch_cancelled\n", measured, measured, notRun, notRun))
 	record := b.record()
 	if b := record.Batches[batch]; b.Status != folder.BatchCancelled || b.CancelRequestedAt == "" {
 		t.Fatalf("the batch is recorded %+v", b)
@@ -98,7 +98,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 	b.expect(ExitOK, "Nothing to cancel: every batch of "+b.dir+" has ended.")
 
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, fmt.Sprintf("Sending %d photos in 1 batch of leaf_area", notRun), "results.csv: 300 photos measured, 300 leaves.")
+	b.expect(ExitOK, fmt.Sprintf("Sending    %d photos in 1 batch of leaf_area", notRun), "results.csv\n           300 photos measured, 300 leaves\n")
 	for file, made := range b.api.madeFor() {
 		if made != 1 {
 			t.Errorf("%s was made %d analyses of", file, made)
@@ -106,7 +106,7 @@ func TestAFolderOf300CancelledOnce50HaveEnded(t *testing.T) {
 	}
 }
 
-var cancelledLine = regexp.MustCompile(`was cancelled: 300 photos: (\d+) measured, (\d+) not run\.`)
+var cancelledLine = regexp.MustCompile(`  cancelled: (\d+) measured, (\d+) not run\n`)
 
 func cancelledCounts(t *testing.T, output string) (int, int) {
 	t.Helper()
@@ -132,7 +132,7 @@ func TestABatchNotStartedIsCancelledAtOnce(t *testing.T) {
 
 	b.measureCode = b.command(context.Background(), "cancel")
 
-	b.expect(ExitOK, "was cancelled: 3 photos: 3 not run.", "The 3 photos not run cost nothing; petiole measure sends them again.")
+	b.expect(ExitOK, "  cancelled: 3 not run\n", "The 3 photos not run cost nothing; petiole measure sends them again.")
 	if strings.Contains(b.stdout.String(), ": cancelling.") {
 		t.Errorf("a batch cancelled at once was said to be cancelling:\n%s", b.output())
 	}
@@ -141,7 +141,7 @@ func TestABatchNotStartedIsCancelledAtOnce(t *testing.T) {
 	}
 	b.api.do(func(f *fakeAPI) { f.batchQuota = 5000 })
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "Sending 3 photos in 1 batch of leaf_area", "3 photos measured")
+	b.expect(ExitOK, "Sending    3 photos in 1 batch of leaf_area", "3 photos measured")
 	if len(b.api.batches) != 2 {
 		t.Errorf("%d batches were made", len(b.api.batches))
 	}
@@ -160,7 +160,7 @@ func TestABatchIsCancelledByItsID(t *testing.T) {
 	}
 
 	b.measureCode = b.command(context.Background(), "cancel", batch)
-	b.expect(ExitOK, "Batch "+batch+" was cancelled: 3 photos: 3 not run.")
+	b.expect(ExitOK, "Batch      "+batch+"  cancelled: 3 not run\n")
 
 	b.measureCode = b.command(context.Background(), "cancel", batch)
 	b.expect(ExitOK, "Batch "+batch+" has been cancelled: nothing to cancel. 3 photos: 3 not run.")

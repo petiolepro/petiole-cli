@@ -44,8 +44,8 @@ func TestPadsNamesEachPadAndTheWorkflowsThatTakeIt(t *testing.T) {
 	}
 	out := f.stdout.String()
 	heads := []string{
-		"ring-orig  Leaf pad, no colours\n", "ring-orig-gd  Leaf pad, two greens\n", "ring-orig-ygdc  Leaf pad, four colours\n",
-		"small-orig  Small pad\n", "micro-orig  Micro pad\n", "ring-4x4  Pro pad, no colours\n", "ring-4x4-olbm  Pro pad, four dyes\n",
+		"ring-orig  Leaf pad, no colours\n", "ring-orig-gd  Leaf pad, two greens\n", "ring-orig-ygdc  Leaf pad, four colours (legacy)\n",
+		"small-orig  Small pad\n", "micro-orig  Micro pad (legacy)\n", "ring-4x4  Pro pad, no colours (legacy)\n", "ring-4x4-olbm  Pro pad, four dyes (legacy)\n",
 		"ring-4x4-kpnw  Pro pad, neutrals\n",
 	}
 	at := 0
@@ -68,7 +68,7 @@ func TestPadsNamesEachPadAndTheWorkflowsThatTakeIt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"  Markers      original ArUco\n", "  Markers      ArUco 4×4\n", "  Colours      none\n", "  Colours      2: green, dark green\n",
-		"  Status       legacy: no longer handed out, and read in a photo as any other\n",
+		"\nA legacy pad is no longer handed out, and read in a photo as any other.\n",
 		"  Print        A4: https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf\n" +
 			"               US Letter: https://petiole.pro/assets/pdf/petiole-pro-calibration-pad-leaf-area-greenness-us-letter.pdf\n",
 		"  Buy          https://petiole.pro/store/\n",
@@ -78,7 +78,7 @@ func TestPadsNamesEachPadAndTheWorkflowsThatTakeIt(t *testing.T) {
 			t.Errorf("the pads lack %q", want)
 		}
 	}
-	if strings.Count(out, "  Status       legacy") != 4 || strings.Contains(out, "image_quality") {
+	if strings.Count(out, " (legacy)\n") != 4 || strings.Contains(out, "  Status") || strings.Contains(out, "image_quality") {
 		t.Errorf("pads:\n%s", out)
 	}
 

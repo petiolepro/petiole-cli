@@ -92,16 +92,15 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	b.measureCode = b.measure(context.Background(), "--workflow", imageQuality)
 
 	b.expect(ExitOK,
-		"for image_quality, which takes JPEG and PNG up to 1 MB.",
-		"plot 1/IMG_0001.jpg  checked: measurable",
-		"plot 2/IMG_0003.png  checked: retake (blurred)",
-		"plot 2/IMG_0005.jpg  checked: retake (too_dark, no_plant)",
-		"Done: 5 sent; 5 measured.",
-		"What was sent is recorded in "+filepath.Join(b.dir, "Petiole", imageQuality, "sent.json"),
+		"Workflow   image_quality, which takes JPEG and PNG up to 1 MB\n",
+		"plot 1/IMG_0001.jpg  measurable\n",
+		"plot 2/IMG_0003.png  retake (blurred)\n",
+		"plot 2/IMG_0005.jpg  retake (too_dark, no_plant)\n",
+		"Done       5 sent: 5 measured",
+		"Record     "+filepath.Join("Petiole", imageQuality, "sent.json")+"\n",
 	)
-	lines := strings.Split(strings.TrimSpace(b.stdout.String()), "\n")
-	if last, want := lines[len(lines)-1], filepath.Join(b.dir, "Petiole", imageQuality, "results.csv")+": 5 photos checked: 3 retake, 2 measurable; 1 not measured: 1 image_type_not_allowed."; last != want {
-		t.Errorf("the last line is\n%s\nnot\n%s", last, want)
+	if want := "Table      " + filepath.Join("Petiole", imageQuality, "results.csv") + "\n           5 photos checked: 3 retake, 2 measurable\n           1 not measured: 1 image_type_not_allowed\n"; !strings.HasSuffix(b.stdout.String(), want) {
+		t.Errorf("the last lines are not\n%s", want)
 	}
 	if got := b.tableOf(imageQuality); got != quality {
 		t.Errorf("the table of image_quality_v1 is\n%s\nnot\n%s", got, quality)
@@ -122,7 +121,7 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	// none, and leaves its table as it was.
 	b.measureCode = b.measure(context.Background())
 
-	b.expect(ExitOK, "Sending 5 photos in 1 batch of leaf_area", "plot 1/IMG_0001.jpg  measured: 2 leaves, 60.0 cm²", "Done: 5 sent; 4 measured, 1 not measured.")
+	b.expect(ExitOK, "Sending    5 photos in 1 batch of leaf_area", "plot 1/IMG_0001.jpg       2      60.0\n", "Done       5 sent: 4 measured, 1 not measured")
 	if got := b.table(); got != leafArea {
 		t.Errorf("the leaf area's table is\n%s\nnot\n%s", got, leafArea)
 	}
@@ -138,7 +137,7 @@ func TestAnotherWorkflowHasItsOwnRecordAndTable(t *testing.T) {
 	// Each run again sends nothing, and keeps its table.
 	for _, args := range [][]string{{"--workflow", imageQuality}, nil} {
 		b.measureCode = b.measure(context.Background(), args...)
-		b.expect(ExitOK, "Nothing new to send.")
+		b.expect(ExitOK, "Sending    nothing: no photo is new\n")
 	}
 	if b.tableOf(imageQuality) != quality || b.table() != leafArea {
 		t.Error("a run that sent nothing changed a table")
@@ -207,7 +206,7 @@ func TestPetioleAloneTakesAWorkflow(t *testing.T) {
 	b.screen.waitFor("Enter sends 1 photo in 1 batch of image_quality.")
 	b.screen.press('q')
 
-	if code := <-exit; code != ExitOK || !strings.Contains(b.stdout.String(), "for image_quality, which takes JPEG and PNG") || b.api.posts != 0 {
+	if code := <-exit; code != ExitOK || !strings.Contains(b.stdout.String(), "Workflow   image_quality, which takes JPEG and PNG") || b.api.posts != 0 {
 		t.Fatalf("exit %d, %d sent:\n%s", code, b.api.posts, b.output())
 	}
 	b.screen = nil

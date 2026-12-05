@@ -17,30 +17,36 @@ This key may use 1 workflow:
   leaf_area
 
 $ cd leaf-photos && petiole measure --plain
-Checking /home/me/leaf-photos for leaf_area, which takes JPEG and PNG up to 20 MB.
-    11  photos to send
-     1  not sent:
-          plot-1/leaf-12.heic  HEIC; leaf_area takes JPEG and PNG
-Today, UTC, this key has made 4 analyses, of the 5,000 batch photos a day the organisation may start (the platform's default), so 4,996 are left.
-Sending 11 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not.
-Batch bat_01M8Q31Y3C7BV0JBN3SQBGXGXR made for 11 photos; putting them to its uploads.
-Batch bat_01M8Q31Y3C7BV0JBN3SQBGXGXR started: the platform runs it whether this goes on or not.
-[ 1/11]  plot-2/leaf-07.jpg  measured: 1 leaf, 45.7 cm²
-[ 2/11]  plot-1/leaf-01.jpg  measured: 1 leaf, 32.5 cm²
-[ 3/11]  plot-1/leaf-03.jpg  measured: 1 leaf, 70.2 cm²
-[ 4/11]  plot-1/leaf-02.jpg  measured: 1 leaf, 37.0 cm²
-[ 5/11]  plot-1/leaf-05.jpg  measured: 1 leaf, 53.1 cm²
-[ 6/11]  plot-1/leaf-04.jpg  measured: 1 leaf, 43.9 cm²
-[ 7/11]  plot-2/leaf-08.jpg  measured: 1 leaf, 34.2 cm²
-[ 8/11]  plot-2/leaf-09.jpg  measured: 1 leaf, 36.3 cm²
-[ 9/11]  plot-2/leaf-11.jpg  not measured: No ArUco markers found (no_markers)
-[10/11]  plot-2/leaf-10.jpg  measured: 1 leaf, 30.2 cm²
-Batch bat_01M8Q31Y3C7BV0JBN3SQBGXGXR ended: 11 photos: 10 measured, 1 not measured.
-[11/11]  plot-2/leaf-06.jpg  measured: 1 leaf, 31.3 cm²
-Done: 11 sent; 10 measured, 1 not measured.
-What was sent is recorded in /home/me/leaf-photos/Petiole/sent.json, so the next run sends only what is new.
-The leaves are drawn on the photos in /home/me/leaf-photos/Petiole/marked.
-/home/me/leaf-photos/Petiole/results.csv: 10 photos measured, 10 leaves; 2 not measured: 1 image_type_not_allowed, 1 no_markers.
+Folder     /home/me/leaf-photos
+Workflow   leaf_area, which takes JPEG and PNG up to 20 MB
+Photos     11  to send
+            1  not sent
+                 plot-1/leaf-12.heic  HEIC; leaf_area takes JPEG and PNG
+Today      4 analyses made, 4,996 left of the 5,000 batch photos a day (UTC; the platform's default)
+Sending    11 photos in 1 batch of leaf_area; the platform runs them, 10 at a time, whether this goes on or not
+Batch      bat_01M8Q31Y3C7BV0JBN3SQBGXGXR  made for 11 photos; uploading them
+Batch      bat_01M8Q31Y3C7BV0JBN3SQBGXGXR  started
+
+                      leaves  area cm²
+  plot-2/leaf-07.jpg       1      45.7
+  plot-1/leaf-01.jpg       1      32.5
+  plot-1/leaf-03.jpg       1      70.2
+  plot-1/leaf-02.jpg       1      37.0
+  plot-1/leaf-05.jpg       1      53.1
+  plot-1/leaf-04.jpg       1      43.9
+  plot-2/leaf-08.jpg       1      34.2
+  plot-2/leaf-09.jpg       1      36.3
+  plot-2/leaf-11.jpg  not measured: No ArUco markers found (no_markers)
+  plot-2/leaf-10.jpg       1      30.2
+Batch      bat_01M8Q31Y3C7BV0JBN3SQBGXGXR  ended: 10 measured, 1 not measured
+  plot-2/leaf-06.jpg       1      31.3
+
+Done       11 sent: 10 measured, 1 not measured
+Record     Petiole/sent.json
+Marked     Petiole/marked: the photos, their leaves drawn
+Table      Petiole/results.csv
+           10 photos measured, 10 leaves
+           2 not measured: 1 image_type_not_allowed, 1 no_markers
 ```
 
 In a terminal, `petiole` alone shows the folder's check and follows the run live; `--plain` gives the same run in lines.

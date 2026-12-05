@@ -145,7 +145,7 @@ func TestARunOf100IsFollowedLiveFromStartToEnd(t *testing.T) {
 		t.Fatalf("opened %v", b.opened)
 	}
 	// The run in plain lines, once the terminal is given back.
-	for _, want := range []string{"101  photos to send", "Done: 101 sent; 100 measured, 1 not measured.", "results.csv: 100 photos measured, 100 leaves; 1 not measured: 1 no_markers."} {
+	for _, want := range []string{"101  to send", "Done       101 sent: 100 measured, 1 not measured", "results.csv\n           100 photos measured, 100 leaves\n           1 not measured: 1 no_markers\n"} {
 		if !strings.Contains(b.stdout.String(), want) {
 			t.Errorf("the lines lack %q:\n%s", want, b.stdout.String())
 		}
@@ -189,7 +189,7 @@ func TestStoppingTheRunKeepsWhatWasMeasured(t *testing.T) {
 	if got := strings.Count(string(table), ",measured,"); got != 20 {
 		t.Fatalf("the table has %d rows measured:\n%s", got, table)
 	}
-	for _, want := range []string{"Stopped.", "go on running on the platform", "results.csv: 20 photos measured, 20 leaves; 40 not measured"} {
+	for _, want := range []string{"Stopped.", "go on running on the platform", "results.csv\n           20 photos measured, 20 leaves\n           40 not measured"} {
 		if !strings.Contains(b.stdout.String(), want) {
 			t.Errorf("the lines lack %q:\n%s", want, b.stdout.String())
 		}
@@ -199,7 +199,7 @@ func TestStoppingTheRunKeepsWhatWasMeasured(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.paused, f.pauseAfter = false, 0 })
 	b.screen = nil
 	b.measureCode = b.measure(context.Background())
-	b.expect(ExitOK, "results.csv: 60 photos measured, 60 leaves.")
+	b.expect(ExitOK, "results.csv\n           60 photos measured, 60 leaves\n")
 	for file, count := range b.api.madeFor() {
 		if count != 1 {
 			t.Errorf("%s was made %d analyses of", file, count)
@@ -242,7 +242,7 @@ func TestPetioleAloneIsTheUsageWithoutATerminalOrAKey(t *testing.T) {
 	}
 	b.noKey = false
 	b.screen.started = false
-	if code := b.measure(context.Background(), "--plain"); code != ExitOK || !strings.Contains(b.stdout.String(), "[1/1]") || b.screen.started {
+	if code := b.measure(context.Background(), "--plain"); code != ExitOK || !strings.Contains(b.stdout.String(), "  IMG_1.jpg       1      10.0") || b.screen.started {
 		t.Fatalf("--plain: exit %d\n%s", code, b.output())
 	}
 }

@@ -103,7 +103,7 @@ func TestARunAskedToEndStopsAndKeepsWhatWasSent(t *testing.T) {
 			if code := command.ProcessState.ExitCode(); code != cli.ExitAgain {
 				t.Errorf("exit %d, want %d: a run stopped by a signal is one to run again", code, cli.ExitAgain)
 			}
-			for _, line := range []string{"Stopped.", "1 analysis goes on running on the platform: run `petiole measure` again", "results.csv: 0 photos measured"} {
+			for _, line := range []string{"Stopped.", "1 analysis goes on running on the platform: run `petiole measure` again", "results.csv\n           0 photos measured"} {
 				if !strings.Contains(stdout.String(), line) {
 					t.Errorf("the output lacks %q:\n%s%s", line, stdout.String(), stderr.String())
 				}

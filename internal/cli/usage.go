@@ -76,7 +76,7 @@ func runUsage(ctx context.Context, env Env, o usageOptions) int {
 			}
 		}
 		day.Left = max(day.DailyLimit-day.Ended, 0)
-		dayLine = dayWords(day.Ended, day.DailyLimit, batches, " (the platform's default)")
+		dayLine = "Today: " + dayWords(day.Ended, day.DailyLimit, batches, false) + "."
 	}
 
 	if o.asJSON {

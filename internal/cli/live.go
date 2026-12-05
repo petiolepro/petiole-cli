@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -33,6 +32,9 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	}
 	model := tui.NewModel(title, s.check.Root, s.checkSummary(), s.rels())
 	model.Color = env.Getenv(EnvNoColor) == ""
+	if s.mode != nil {
+		model.Good, model.Bad = s.mode.ends()
+	}
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
 	}
@@ -87,7 +89,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 			return
 		}
 		executed = true
-		model.SetPhase(tui.Going, s.startWords()+s.paceWords())
+		model.SetPhase(tui.Going, s.startWords()+s.paceWords()+".")
 		go func() {
 			results <- s.execute(runCtx, func(event run.Event) { show(model, t, event) })
 		}()
@@ -170,7 +172,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	if executed {
 		code = worse(code, summarise(env, s.base, s.record, result, t.counts, false, s.words()))
 	} else {
-		fmt.Fprintln(env.Stdout, "Nothing new to send.")
+		row(env.Stdout, "Sending", nothingNew)
 	}
 
 	return worse(code, s.printEnd(summary))
@@ -179,7 +181,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 // show puts a run's event on the view, and counts it.
 func show(model *tui.Model, t *tally, event run.Event) {
 	if words := batchLine(event); words != "" {
-		model.Say(words)
+		model.Say("Batch " + strings.Replace(words, "  ", " ", 1))
 		return
 	}
 	words := t.take(event)
@@ -214,7 +216,14 @@ func show(model *tui.Model, t *tally, event run.Event) {
 			model.Problem(rel, words)
 		}
 	case run.Measured:
-		detail := strings.TrimLeft(strings.TrimPrefix(words, "measured"), ":;, ")
+		// The mark says the photo is measured: the line, what was found.
+		detail := words
+		switch {
+		case event.Reason != "":
+			detail = event.Reason
+		case words == "measured":
+			detail = ""
+		}
 		if t.mode != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
 			if _, ok := t.mode.line(*event.Entry.Objects); ok {
 				model.Set(rel, tui.Measured, words)
@@ -235,7 +244,7 @@ func show(model *tui.Model, t *tally, event run.Event) {
 			model.Set(rel, tui.NotMeasured, detail)
 			model.Problem(rel, "not measured: nothing was found")
 		case event.Entry.Objects != nil:
-			model.Set(rel, tui.Measured, strings.TrimPrefix(detail, "checked: "))
+			model.Set(rel, tui.Measured, detail)
 		default:
 			model.Set(rel, tui.Measured, detail)
 		}
@@ -334,12 +343,9 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 	if err != nil {
 		return "petiole: " + err.Error()
 	}
-	table := tableWords(summary, s.registry)
+	table := strings.Replace(tableWords(summary, s.registry), summary.Path, near(summary.Path), 1)
 	if s.mode != nil {
 		table = s.mode.doneWords(s, summary)
-	}
-	if rel, err := filepath.Rel(s.check.Root, summary.Path); err == nil {
-		table = strings.Replace(table, summary.Path, rel, 1)
 	}
 	switch {
 	case result.Quota != nil:
