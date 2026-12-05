@@ -124,60 +124,41 @@ func TablePath(root, workflow string) string {
 // in this run.
 func WriteTable(check Check, record *Record, notSent []Left, columns []string) (Summary, error) {
 	summary := Summary{Path: TablePath(check.Root, record.Of()), Why: map[string]int{}}
-	header := columnNames()
-	if !record.KeepsLeaves() {
-		header = nil
-		for _, column := range ObjectColumns.Head {
-			header = append(header, column.Name)
-		}
-		header = append(header, columns...)
-		for _, column := range ObjectColumns.Tail {
-			header = append(header, column.Name)
-		}
-		summary.Objects, summary.Verdicts = map[string]int{}, map[string]map[string]int{}
-	}
-	why := map[string]Left{}
-	for _, left := range notSent {
-		why[left.Rel] = left
-	}
-	type row struct {
-		file string
-		// at is the row's place among its photo's.
-		at     int
-		fields []string
-	}
-	var rows []row
-	notMeasured := func(file, code, reason, analysis, algorithm string) {
-		summary.NotMeasured++
-		summary.Why[code]++
-		text := code
-		if reason != "" {
-			text += ": " + reason
-		}
-		fields := make([]string, len(header))
-		fields[0] = file
-		copy(fields[len(fields)-4:], []string{statusNotMeasured, text, analysis, algorithm})
-		rows = append(rows, row{file: file, fields: fields})
-	}
-	// measured writes the rows of a photo whose result was read, and
-	// says whether it had any.
-	measured := func(rel string, entry *Entry) bool {
-		if record.KeepsLeaves() {
+	shape := tableShape{command: "petiole measure", measured: statusMeasured, notMeasured: statusNotMeasured}
+	if record.KeepsLeaves() {
+		shape.header = columnNames()
+		shape.none = Left{Code: CodeNoLeaf, Reason: "the analysis found no leaf"}
+		shape.rows = func(rel string, entry *Entry) []tableRow {
 			if entry.Leaves == nil {
-				return false
+				return nil
 			}
+			var rows []tableRow
 			for _, leaf := range *entry.Leaves {
 				summary.Leaves++
-				rows = append(rows, row{file: rel, at: leaf.Leaf, fields: []string{
+				rows = append(rows, tableRow{file: rel, at: leaf.Leaf, fields: []string{
 					rel, strconv.Itoa(leaf.Leaf), number(leaf.AreaCM2), number(leaf.PerimeterCM),
 					number(leaf.ScalePxPerCM), number(leaf.Confidence), statusMeasured, "", entry.Analysis, entry.AlgorithmVersion,
 				}})
 			}
-			return len(*entry.Leaves) > 0
+			return rows
 		}
+		return writeTable(check, record, notSent, shape, &summary)
+	}
+
+	for _, column := range ObjectColumns.Head {
+		shape.header = append(shape.header, column.Name)
+	}
+	shape.header = append(shape.header, columns...)
+	for _, column := range ObjectColumns.Tail {
+		shape.header = append(shape.header, column.Name)
+	}
+	summary.Objects, summary.Verdicts = map[string]int{}, map[string]map[string]int{}
+	shape.none = Left{Code: CodeNoObject, Reason: "the analysis found nothing"}
+	shape.rows = func(rel string, entry *Entry) []tableRow {
 		if entry.Objects == nil {
-			return false
+			return nil
 		}
+		var rows []tableRow
 		uncorrected := false
 		for i, object := range *entry.Objects {
 			if Text(object.Properties[ColourCorrection]) == NotCorrected {
@@ -194,12 +175,103 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			for _, name := range columns {
 				fields = append(fields, Cell(object.Properties[name]))
 			}
-			rows = append(rows, row{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis, entry.AlgorithmVersion)})
+			rows = append(rows, tableRow{file: rel, at: i + 1, fields: append(fields, statusMeasured, "", entry.Analysis, entry.AlgorithmVersion)})
 		}
-		if uncorrected && len(*entry.Objects) > 0 {
+		if uncorrected && len(rows) > 0 {
 			summary.NotCorrected++
 		}
-		return len(*entry.Objects) > 0
+		return rows
+	}
+
+	return writeTable(check, record, notSent, shape, &summary)
+}
+
+// CheckColumns are the ends of the table of petiole check: the file, then
+// the columns of what the check found, then these.
+var CheckColumns = struct{ Head, Tail []Column }{
+	Head: []Column{
+		{Name: "file", About: "the photo's path inside the folder, its folders joined by /"},
+	},
+	Tail: []Column{
+		{Name: "status", Values: []string{StatusChecked, StatusNotChecked}, About: "whether the photo was checked"},
+		{Name: "reason", About: "on the row of a photo not checked, why: a code, then a colon and its words"},
+		{Name: "analysis", About: "the id of the analysis that checked the photo; empty when none was made"},
+		{Name: "algorithm", About: "the version of the check that checked the photo, as the API names it (algorithmVersion)"},
+	},
+}
+
+// A photo's status in the table of petiole check.
+const (
+	StatusChecked    = "checked"
+	StatusNotChecked = "not_checked"
+)
+
+// WriteCheckTable writes the table of a folder's check whole: a row a
+// photo checked, its file, then cells' of its result under columns; then a
+// row for each photo or image not checked, with why, in the order of their
+// paths. Summary.Measured counts the photos checked.
+func WriteCheckTable(check Check, record *Record, notSent []Left, columns []string, cells func(*Entry) []string) (Summary, error) {
+	summary := Summary{Path: TablePath(check.Root, record.Of()), Why: map[string]int{}}
+	shape := tableShape{command: "petiole check", measured: StatusChecked, notMeasured: StatusNotChecked}
+	shape.header = append([]string{CheckColumns.Head[0].Name}, columns...)
+	for _, column := range CheckColumns.Tail {
+		shape.header = append(shape.header, column.Name)
+	}
+	shape.none = Left{Code: CodeNoObject, Reason: "the analysis found nothing"}
+	shape.rows = func(rel string, entry *Entry) []tableRow {
+		if entry.Objects == nil || len(*entry.Objects) == 0 {
+			return nil
+		}
+		fields := append(append([]string{rel}, cells(entry)...), StatusChecked, "", entry.Analysis, entry.AlgorithmVersion)
+		return []tableRow{{file: rel, fields: fields}}
+	}
+
+	return writeTable(check, record, notSent, shape, &summary)
+}
+
+// A tableShape is a table's header, the rows of a photo whose result was
+// read, and the words of its rows.
+type tableShape struct {
+	header []string
+	// rows are a photo's whose result was read; none when it found
+	// nothing, and the row is then none's.
+	rows func(rel string, entry *Entry) []tableRow
+	none Left
+	// command is the one whose next run a reason names; measured and
+	// notMeasured are the words of a row's status.
+	command, measured, notMeasured string
+}
+
+// A tableRow is a row of the table, of a file, at its place among the
+// file's rows.
+type tableRow struct {
+	file   string
+	at     int
+	fields []string
+}
+
+// writeTable writes a table of shape: the rows of each photo measured,
+// then a row for each photo or image not measured, with why, in the
+// order of their paths. The header ends with the status, the reason, the
+// analysis and the algorithm.
+func writeTable(check Check, record *Record, notSent []Left, shape tableShape, summary *Summary) (Summary, error) {
+	again := "run " + shape.command + " again"
+	why := map[string]Left{}
+	for _, left := range notSent {
+		why[left.Rel] = left
+	}
+	var rows []tableRow
+	notMeasured := func(file, code, reason, analysis, algorithm string) {
+		summary.NotMeasured++
+		summary.Why[code]++
+		text := code
+		if reason != "" {
+			text += ": " + reason
+		}
+		fields := make([]string, len(shape.header))
+		fields[0] = file
+		copy(fields[len(fields)-4:], []string{shape.notMeasured, text, analysis, algorithm})
+		rows = append(rows, tableRow{file: file, fields: fields})
 	}
 
 	for _, photo := range check.Photos {
@@ -208,7 +280,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			if left, ok := why[photo.Rel]; ok {
 				notMeasured(photo.Rel, left.Code, left.Reason, "", "")
 			} else {
-				notMeasured(photo.Rel, CodeNotSent, "not sent yet: run petiole measure again", "", "")
+				notMeasured(photo.Rel, CodeNotSent, "not sent yet: "+again, "", "")
 			}
 			continue
 		}
@@ -218,19 +290,16 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			case !entry.HasResult() && entry.ResultGone:
 				notMeasured(photo.Rel, CodeResultGone, "the result is no longer kept: the API keeps one 30 days", entry.Analysis, entry.AlgorithmVersion)
 			case !entry.HasResult():
-				notMeasured(photo.Rel, CodeResultUnread, "measured, and the result is still to be read: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
+				notMeasured(photo.Rel, CodeResultUnread, "measured, and the result is still to be read: "+again, entry.Analysis, entry.AlgorithmVersion)
 			default:
-				found := measured(photo.Rel, entry)
-				switch {
-				case found:
+				if found := shape.rows(photo.Rel, entry); len(found) > 0 {
+					rows = append(rows, found...)
 					summary.Measured++
 					if entry.Marked != "" {
 						summary.Marked++
 					}
-				case record.KeepsLeaves():
-					notMeasured(photo.Rel, CodeNoLeaf, "the analysis found no leaf", entry.Analysis, entry.AlgorithmVersion)
-				default:
-					notMeasured(photo.Rel, CodeNoObject, "the analysis found nothing", entry.Analysis, entry.AlgorithmVersion)
+				} else {
+					notMeasured(photo.Rel, shape.none.Code, shape.none.Reason, entry.Analysis, entry.AlgorithmVersion)
 				}
 			}
 		case StatusCancelled, StatusRefused:
@@ -243,7 +312,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 				if batch := record.Batches[entry.Batch]; batch != nil && batch.Reason != "" {
 					reason += " (" + batch.Reason + ")"
 				}
-				reason += "; petiole measure --again sends it"
+				reason += "; " + shape.command + " --again sends it"
 			case CodePhotoMissing:
 				reason = "the photo did not reach the batch; the next run sends it again"
 			case CodeBatchCancelled:
@@ -251,7 +320,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			}
 			notMeasured(photo.Rel, orCode(entry.Code, StatusSkipped), reason, entry.Analysis, entry.AlgorithmVersion)
 		case StatusUploading, StatusUploaded:
-			notMeasured(photo.Rel, CodeNotStarted, "put in a batch that has not started: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
+			notMeasured(photo.Rel, CodeNotStarted, "put in a batch that has not started: "+again, entry.Analysis, entry.AlgorithmVersion)
 		case StatusFailed:
 			reason := entry.Reason
 			if entry.Code != "" {
@@ -259,7 +328,7 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 			}
 			notMeasured(photo.Rel, CodeFailed, reason+"; the next run sends it again", entry.Analysis, entry.AlgorithmVersion)
 		default:
-			notMeasured(photo.Rel, CodeRunning, "still running when the run stopped: run petiole measure again", entry.Analysis, entry.AlgorithmVersion)
+			notMeasured(photo.Rel, CodeRunning, "still running when the run stopped: "+again, entry.Analysis, entry.AlgorithmVersion)
 		}
 	}
 	for _, left := range check.Left {
@@ -274,16 +343,16 @@ func WriteTable(check Check, record *Record, notSent []Left, columns []string) (
 	})
 	var data bytes.Buffer
 	table := csv.NewWriter(&data)
-	table.Write(header)
+	table.Write(shape.header)
 	for _, row := range rows {
 		table.Write(row.fields)
 	}
 	table.Flush()
 	if err := table.Error(); err != nil {
-		return summary, err
+		return *summary, err
 	}
 
-	return summary, writeWhole(summary.Path, data.Bytes())
+	return *summary, writeWhole(summary.Path, data.Bytes())
 }
 
 func number(value *float64) string {

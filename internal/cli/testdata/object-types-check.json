@@ -1,0 +1,1047 @@
+{
+ "version": 1,
+ "standardProperties": [
+  "mask",
+  "cutout"
+ ],
+ "propertyTemplates": {
+  "bbox": {
+   "label": "Bounding box",
+   "type": "geometry_bbox",
+   "valueShape": "{\"x\": number, \"y\": number, \"width\": number, \"height\": number, \"unit\": \"pixel\" | \"normalized\"}"
+  },
+  "polygon": {
+   "label": "Polygon",
+   "type": "geometry_polygon",
+   "valueShape": "[{\"x\": number, \"y\": number}, ...]"
+  },
+  "polygons": {
+   "label": "Outline",
+   "type": "geometry_multipolygon",
+   "valueShape": "[[{\"x\": number, \"y\": number}, ...], ...]: one polygon per part, the largest first, x and y as fractions of the frame's width and height"
+  },
+  "mask": {
+   "label": "Mask",
+   "type": "media_mask",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/tiff"
+   ]
+  },
+  "cutout": {
+   "label": "Cutout",
+   "type": "media_image",
+   "allowedMimeTypes": [
+    "image/png",
+    "image/webp",
+    "image/jpeg",
+    "image/avif"
+   ]
+  }
+ },
+ "objectTypes": {
+  "sapling": {
+   "label": "Sapling",
+   "pluralLabel": "Saplings",
+   "description": "A detected or measured individual nursery spruce sapling.",
+   "includeProperties": [
+    "bbox"
+   ],
+   "properties": {
+    "height": {
+     "label": "Height",
+     "type": "number",
+     "unit": "cm"
+    },
+    "width": {
+     "label": "Width",
+     "type": "number",
+     "unit": "cm"
+    },
+    "root_collar_diameter": {
+     "label": "RCD",
+     "type": "number",
+     "unit": "mm"
+    },
+    "yellow_blue_color_index": {
+     "label": "Yellow/blue color index",
+     "type": "number",
+     "unit": "index"
+    }
+   }
+  },
+  "leaf": {
+   "label": "Leaf",
+   "pluralLabel": "Leaves",
+   "description": "A detected or measured individual leaf object.",
+   "version": 3,
+   "includeProperties": [
+    "bbox",
+    "polygons"
+   ],
+   "properties": {
+    "area_cm2": {
+     "label": "Area",
+     "type": "number",
+     "unit": "cm2"
+    },
+    "perimeter_cm": {
+     "label": "Perimeter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "confidence": {
+     "label": "Detection confidence",
+     "type": "percentage",
+     "unit": "ratio"
+    },
+    "dgci": {
+     "label": "DGCI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "dgci_p10": {
+     "label": "DGCI, 10th percentile",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "dgci_p90": {
+     "label": "DGCI, 90th percentile",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "dgci_raw": {
+     "label": "DGCI as shot",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "dgci_std": {
+     "label": "DGCI on the pad's scale",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "tgi": {
+     "label": "TGI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "ngrdi": {
+     "label": "NGRDI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "gli": {
+     "label": "GLI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "vari": {
+     "label": "VARI",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "exg": {
+     "label": "Excess green",
+     "type": "number",
+     "unit": "index",
+     "since": 3
+    },
+    "hue_deg": {
+     "label": "Hue",
+     "type": "number",
+     "unit": "degree",
+     "since": 3
+    },
+    "chroma": {
+     "label": "Chroma",
+     "type": "number",
+     "since": 3
+    },
+    "lightness": {
+     "label": "Lightness",
+     "type": "number",
+     "since": 3
+    },
+    "color_pixels": {
+     "label": "Pixels its colour rests on",
+     "type": "integer",
+     "unit": "px",
+     "since": 3
+    },
+    "glare_share": {
+     "label": "Share dropped as glare",
+     "type": "percentage",
+     "unit": "ratio",
+     "since": 3
+    },
+    "color_correction": {
+     "label": "Colour correction",
+     "type": "string",
+     "since": 3,
+     "allowedValues": [
+      "white_black",
+      "white",
+      "none"
+     ],
+     "valueWords": {
+      "white_black": {
+       "label": "Corrected by the pad's white and black"
+      },
+      "white": {
+       "label": "Corrected by the pad's white alone",
+       "hint": "The black of the pad's markers could not be read."
+      },
+      "none": {
+       "label": "Not corrected",
+       "hint": "The pad's white could not be used."
+      }
+     }
+    }
+   }
+  },
+  "calibration_pad": {
+   "label": "Calibration pad",
+   "pluralLabel": "Calibration pads",
+   "description": "The calibration pad in a photo: the markers found on it, the scale it gives, the camera's tilt estimated from it, how well the markers fit, its share of the frame, and whether a measurement can trust it. Version 2 adds which pad it is, the marker's size and the fit's error on the pad, the homography, the distance when the photo says its focal length, and how blurred the markers' edges are.",
+   "version": 2,
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "design": {
+     "label": "Pad",
+     "type": "string",
+     "required": true,
+     "since": 2
+    },
+    "dictionary": {
+     "label": "Marker dictionary",
+     "type": "string",
+     "required": true,
+     "since": 2,
+     "allowedValues": [
+      "DICT_ARUCO_ORIGINAL",
+      "DICT_4X4_250"
+     ]
+    },
+    "markers_found": {
+     "label": "Markers found",
+     "type": "integer",
+     "required": true,
+     "min": 4
+    },
+    "marker_ids": {
+     "label": "Markers",
+     "type": "integer_list",
+     "required": true,
+     "min": 1
+    },
+    "scale_px_per_cm": {
+     "label": "Scale",
+     "type": "number",
+     "unit": "px/cm",
+     "required": true,
+     "min": 0
+    },
+    "tilt_deg": {
+     "label": "Tilt (estimated)",
+     "type": "number",
+     "unit": "degree",
+     "required": true,
+     "min": 0,
+     "max": 90
+    },
+    "reprojection_error_px": {
+     "label": "Marker fit error",
+     "type": "number",
+     "unit": "px",
+     "required": true,
+     "min": 0
+    },
+    "fit_error_mm": {
+     "label": "Marker fit error on the pad",
+     "type": "number",
+     "unit": "mm",
+     "required": true,
+     "since": 2,
+     "min": 0
+    },
+    "marker_side_mm": {
+     "label": "Marker side",
+     "type": "number",
+     "unit": "mm",
+     "required": true,
+     "since": 2,
+     "min": 0
+    },
+    "distance_cm": {
+     "label": "Distance (estimated)",
+     "type": "number",
+     "unit": "cm",
+     "since": 2,
+     "min": 0
+    },
+    "edge_width_px": {
+     "label": "Marker edge width",
+     "type": "number",
+     "unit": "px",
+     "since": 2,
+     "min": 0
+    },
+    "edge_width_mm": {
+     "label": "Marker edge width on the pad",
+     "type": "number",
+     "unit": "mm",
+     "since": 2,
+     "min": 0
+    },
+    "coverage": {
+     "label": "Share of the frame",
+     "type": "percentage",
+     "unit": "ratio"
+    },
+    "homography": {
+     "label": "Homography",
+     "type": "number_list",
+     "required": true,
+     "since": 2,
+     "valueShape": "[h11, h12, h13, h21, h22, h23, h31, h32, h33]: row by row, h33 = 1, from a point's fractions of the frame's width and height, as a polygon's, to millimetres on the pad, its origin at the pad's centre"
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "calibrated",
+      "retake"
+     ],
+     "valueWords": {
+      "calibrated": {
+       "label": "The calibration pad reads well",
+       "hint": "A measurement on this photo can trust its scale."
+      },
+      "retake": {
+       "label": "Retake the photo"
+      }
+     }
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "tilted",
+      "pad_unknown",
+      "pad_too_small",
+      "pad_print_mismatch"
+     ],
+     "valueWords": {
+      "tilted": {
+       "label": "The camera was tilted too far",
+       "hint": "Hold it straight above the pad."
+      },
+      "pad_unknown": {
+       "label": "Markers were found, but not a Petiole pad we know",
+       "hint": "Check which pad you printed."
+      },
+      "pad_too_small": {
+       "label": "The pad is too small in the photo",
+       "hint": "Move closer, until it fills about half the frame."
+      },
+      "pad_print_mismatch": {
+       "label": "The pad's markers are not the size its design says",
+       "hint": "Print it again at 100 %."
+      }
+     }
+    }
+   }
+  },
+  "blueberry": {
+   "label": "Blueberry",
+   "pluralLabel": "Blueberries",
+   "description": "A detected and measured individual blueberry, sized in real-world units against the calibration plate.",
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "diameter_cm": {
+     "label": "Diameter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "equivalent_diameter_cm": {
+     "label": "Equivalent diameter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "max_feret_diameter_cm": {
+     "label": "Max Feret diameter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "circle_diameter_cm": {
+     "label": "Min enclosing circle diameter",
+     "type": "number",
+     "unit": "cm"
+    },
+    "ellipse_major_diameter_cm": {
+     "label": "Ellipse major axis",
+     "type": "number",
+     "unit": "cm"
+    },
+    "ellipse_minor_diameter_cm": {
+     "label": "Ellipse minor axis",
+     "type": "number",
+     "unit": "cm"
+    },
+    "area_cm2": {
+     "label": "Area",
+     "type": "number",
+     "unit": "cm2"
+    },
+    "perimeter_cm": {
+     "label": "Perimeter",
+     "type": "number",
+     "unit": "cm"
+    }
+   }
+  },
+  "leaf_mask": {
+   "label": "Leaf mask",
+   "pluralLabel": "Leaf masks",
+   "description": "A binary or semantic mask describing leaf-covered pixels in an image.",
+   "properties": {
+    "positive_pixel_count": {
+     "label": "Leaf pixels",
+     "type": "integer",
+     "unit": "px"
+    },
+    "total_pixel_count": {
+     "label": "Total pixels",
+     "type": "integer",
+     "unit": "px",
+     "min": 1
+    },
+    "positive_pixel_ratio": {
+     "label": "Leaf coverage",
+     "type": "percentage",
+     "unit": "ratio"
+    }
+   }
+  },
+  "stem_mask": {
+   "label": "Stem mask",
+   "pluralLabel": "Stem masks",
+   "description": "A binary or semantic mask describing stem-covered pixels in an image.",
+   "properties": {
+    "positive_pixel_count": {
+     "label": "Stem pixels",
+     "type": "integer",
+     "unit": "px"
+    },
+    "total_pixel_count": {
+     "label": "Total pixels",
+     "type": "integer",
+     "unit": "px",
+     "min": 1
+    },
+    "positive_pixel_ratio": {
+     "label": "Stem coverage",
+     "type": "percentage",
+     "unit": "ratio"
+    }
+   }
+  },
+  "tray": {
+   "label": "Tray",
+   "pluralLabel": "Trays",
+   "description": "Seed tray.",
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "cell_count": {
+     "label": "Cells per tray",
+     "type": "integer"
+    },
+    "cell_germinated_count": {
+     "label": "Germinated cells per tray",
+     "type": "integer"
+    },
+    "cell_non_germinated_count": {
+     "label": "Non-germinated cells per tray",
+     "type": "integer"
+    },
+    "germination_rate": {
+     "label": "Germination rate",
+     "type": "percentage",
+     "unit": "ratio"
+    }
+   }
+  },
+  "tray_cell": {
+   "label": "Tray Cell",
+   "pluralLabel": "Tray Cells",
+   "description": "A detected cell within a seed tray.",
+   "includeProperties": [
+    "bbox",
+    "polygon"
+   ],
+   "properties": {
+    "tray_id": {
+     "label": "Tray ID",
+     "type": "string"
+    },
+    "cell_index": {
+     "label": "Cell index",
+     "type": "integer"
+    },
+    "row_index": {
+     "label": "Row index",
+     "type": "integer"
+    },
+    "column_index": {
+     "label": "Column index",
+     "type": "integer"
+    },
+    "germinated": {
+     "label": "Germinated",
+     "type": "boolean"
+    }
+   }
+  },
+  "photo": {
+   "label": "Photo",
+   "pluralLabel": "Photos",
+   "description": "A photo as a whole: how sharp, how exposed and how large it is, whether the calibration pad and a plant are in it, and whether it can be measured. Version 2 adds what its file says of its colours and its capture, and the warnings they give.",
+   "version": 2,
+   "properties": {
+    "sharpness": {
+     "label": "Sharpness",
+     "type": "number",
+     "required": true,
+     "min": 0
+    },
+    "mean_luminance": {
+     "label": "Brightness",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_shadows": {
+     "label": "Share clipped dark",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "clipped_highlights": {
+     "label": "Share clipped bright",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "megapixels": {
+     "label": "Size",
+     "type": "number",
+     "unit": "MP",
+     "required": true,
+     "min": 0
+    },
+    "long_side_px": {
+     "label": "Long side",
+     "type": "integer",
+     "unit": "px",
+     "required": true,
+     "min": 1
+    },
+    "plant_fraction": {
+     "label": "Share that is plant green",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "pad": {
+     "label": "Calibration pad",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "found",
+      "partial",
+      "missing"
+     ]
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "measurable",
+      "retake"
+     ],
+     "valueWords": {
+      "measurable": {
+       "label": "The photo can be measured",
+       "hint": "It is sharp, well exposed and large enough."
+      },
+      "retake": {
+       "label": "Retake the photo"
+      }
+     }
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "blurred",
+      "too_dark",
+      "too_bright",
+      "too_small",
+      "pad_missing",
+      "pad_partly_in_frame",
+      "no_plant"
+     ],
+     "valueWords": {
+      "blurred": {
+       "label": "The photo is blurred",
+       "hint": "Hold still and tap the leaf to focus."
+      },
+      "too_dark": {
+       "label": "Part of the photo is too dark to see",
+       "hint": "Move to better light."
+      },
+      "too_bright": {
+       "label": "Part of the photo is washed out",
+       "hint": "Move out of direct sun."
+      },
+      "too_small": {
+       "label": "The photo is too small",
+       "hint": "Send it at its full size."
+      },
+      "pad_missing": {
+       "label": "The calibration pad isn't in the photo",
+       "hint": "Put the leaf on the pad."
+      },
+      "pad_partly_in_frame": {
+       "label": "Part of the calibration pad is out of view",
+       "hint": "Fit the whole pad in the photo."
+      },
+      "no_plant": {
+       "label": "We couldn't see a plant in the photo",
+       "hint": "Fit the leaf in the frame."
+      }
+     }
+    },
+    "color_space": {
+     "label": "Colour space",
+     "type": "string",
+     "required": true,
+     "since": 2,
+     "allowedValues": [
+      "srgb",
+      "display_p3",
+      "adobe_rgb",
+      "other"
+     ]
+    },
+    "composite": {
+     "label": "Composite capture",
+     "type": "boolean",
+     "since": 2
+    },
+    "digital_zoom": {
+     "label": "Digital zoom",
+     "type": "number",
+     "unit": "ratio",
+     "since": 2,
+     "min": 0
+    },
+    "warnings": {
+     "label": "Warnings",
+     "type": "string_list",
+     "required": true,
+     "since": 2,
+     "allowedValues": [
+      "color_space_not_srgb",
+      "composite_image",
+      "digital_zoom"
+     ],
+     "valueWords": {
+      "color_space_not_srgb": {
+       "label": "The photo's colours are not in sRGB",
+       "hint": "Set the camera to save sRGB, if it offers it."
+      },
+      "composite_image": {
+       "label": "The photo was made of several shots, as HDR and night mode make it",
+       "hint": "Turn off HDR and night mode: they change the colours."
+      },
+      "digital_zoom": {
+       "label": "The photo was zoomed digitally",
+       "hint": "Move closer instead of zooming."
+      }
+     }
+    }
+   }
+  },
+  "color_reference": {
+   "label": "Colour reference",
+   "pluralLabel": "Colour references",
+   "description": "The calibration pad's colours as a photo shows them: its white and its markers' black, which a correction rests on, and its colour circles, each read or not and why, with whether they are the pad's design. Whether the photo's colours can be corrected.",
+   "version": 1,
+   "properties": {
+    "design": {
+     "label": "Pad",
+     "type": "string",
+     "required": true
+    },
+    "model": {
+     "label": "Correction",
+     "type": "string",
+     "allowedValues": [
+      "white_black",
+      "white",
+      "matrix",
+      "none"
+     ],
+     "valueWords": {
+      "white_black": {
+       "label": "Corrected by the pad's white and black"
+      },
+      "white": {
+       "label": "Corrected by the pad's white alone",
+       "hint": "The black of the pad's markers could not be read."
+      },
+      "matrix": {
+       "label": "Corrected by a matrix fitted to the pad's colour circles"
+      },
+      "none": {
+       "label": "Not corrected",
+       "hint": "The pad's white could not be used."
+      }
+     }
+    },
+    "white_rgb": {
+     "label": "White",
+     "type": "number_list",
+     "required": true,
+     "valueShape": "[r, g, b]: the white's median, linear, from 0 to 1"
+    },
+    "black_rgb": {
+     "label": "Black",
+     "type": "number_list",
+     "valueShape": "[r, g, b]: the markers' black, its median, linear, from 0 to 1"
+    },
+    "matrix": {
+     "label": "Matrix",
+     "type": "number_list",
+     "valueShape": "[m11, m12, m13, m21, m22, m23, m31, m32, m33]: row by row, applied after the white"
+    },
+    "white_median": {
+     "label": "White as shot",
+     "type": "number",
+     "required": true,
+     "min": 0,
+     "max": 255
+    },
+    "white_clipped": {
+     "label": "Share of the white clipped",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "shadow_share": {
+     "label": "Share of the white in shadow",
+     "type": "percentage",
+     "unit": "ratio",
+     "required": true
+    },
+    "circles_expected": {
+     "label": "Colour circles on the pad",
+     "type": "integer",
+     "required": true,
+     "min": 0
+    },
+    "circles_read": {
+     "label": "Colour circles read",
+     "type": "integer",
+     "required": true,
+     "min": 0
+    },
+    "identity_margin_deg": {
+     "label": "Identity margin",
+     "type": "number",
+     "unit": "degree"
+    },
+    "circles": {
+     "label": "Colour circles",
+     "type": "string_list",
+     "required": true,
+     "valueShape": "<circle>:<status>, C2:ok; a status is ok, covered, clipped, shaded or too_small"
+    },
+    "dgci_slope": {
+     "label": "DGCI line's slope",
+     "type": "number"
+    },
+    "dgci_intercept": {
+     "label": "DGCI line's intercept",
+     "type": "number"
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "usable",
+      "retake"
+     ],
+     "valueWords": {
+      "usable": {
+       "label": "The pad's colours can be read",
+       "hint": "Its white is well lit, and its colour circles are the ones it should have."
+      },
+      "retake": {
+       "label": "Retake the photo"
+      }
+     }
+    },
+    "reasons": {
+     "label": "Reasons",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "white_clipped",
+      "white_too_dark",
+      "uneven_light",
+      "circles_covered",
+      "circles_clipped",
+      "circles_not_recognised",
+      "circle_shaded"
+     ],
+     "valueWords": {
+      "white_clipped": {
+       "label": "The pad's white is washed out",
+       "hint": "Move out of direct sun."
+      },
+      "white_too_dark": {
+       "label": "The pad's white is too dark",
+       "hint": "Move to better light."
+      },
+      "uneven_light": {
+       "label": "A shadow falls across the pad",
+       "hint": "Light the whole pad evenly."
+      },
+      "circles_covered": {
+       "label": "The pad's colour circles are covered",
+       "hint": "Keep the leaf off the circles."
+      },
+      "circles_clipped": {
+       "label": "The pad's colour circles are washed out or too dark to read",
+       "hint": "Move to soft, even light, out of direct sun."
+      },
+      "circles_not_recognised": {
+       "label": "The pad's colour circles are not the colours its design says",
+       "hint": "Print the pad again in colour: a faded print, or one made in grey, can't be read."
+      },
+      "circle_shaded": {
+       "label": "A shadow crosses one of the colour circles",
+       "hint": "Light the whole pad evenly, with no shadow of the phone or your hand on it."
+      }
+     }
+    }
+   }
+  },
+  "readiness": {
+   "label": "Readiness",
+   "pluralLabel": "Readiness",
+   "description": "Whether a photo is ready for the workflows named, which ask the same of it: ready, or to be retaken, with why, each a thing the person can change; and warnings, which never send it back.",
+   "version": 1,
+   "properties": {
+    "workflows": {
+     "label": "Workflows",
+     "type": "string_list",
+     "required": true,
+     "valueShape": "each a workflow's slug, as GET /v1/workflows gives it: leaf_area"
+    },
+    "verdict": {
+     "label": "Verdict",
+     "type": "string",
+     "required": true,
+     "allowedValues": [
+      "ready",
+      "retake"
+     ],
+     "valueWords": {
+      "ready": {
+       "label": "The photo is ready",
+       "hint": "Nothing in the photo or on the pad stands in the way of these workflows."
+      },
+      "retake": {
+       "label": "Retake the photo"
+      }
+     }
+    },
+    "reasons": {
+     "label": "Reasons to retake",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "blurred",
+      "too_dark",
+      "too_bright",
+      "too_small",
+      "pad_missing",
+      "pad_partly_in_frame",
+      "no_plant",
+      "pad_unknown",
+      "pad_without_colour",
+      "few_markers",
+      "tilted",
+      "pad_too_small",
+      "pad_print_mismatch",
+      "white_clipped",
+      "white_too_dark",
+      "uneven_light",
+      "circles_covered",
+      "circles_clipped",
+      "circles_not_recognised",
+      "circle_shaded"
+     ],
+     "valueWords": {
+      "blurred": {
+       "label": "The photo is blurred",
+       "hint": "Hold still and tap the leaf to focus."
+      },
+      "too_dark": {
+       "label": "Part of the photo is too dark to see",
+       "hint": "Move to better light."
+      },
+      "too_bright": {
+       "label": "Part of the photo is washed out",
+       "hint": "Move out of direct sun."
+      },
+      "too_small": {
+       "label": "The photo is too small",
+       "hint": "Send it at its full size."
+      },
+      "pad_missing": {
+       "label": "The calibration pad isn't in the photo",
+       "hint": "Put the leaf on the pad."
+      },
+      "pad_partly_in_frame": {
+       "label": "Part of the calibration pad is out of view",
+       "hint": "Fit the whole pad in the photo."
+      },
+      "no_plant": {
+       "label": "We couldn't see a plant in the photo",
+       "hint": "Fit the leaf in the frame."
+      },
+      "pad_unknown": {
+       "label": "Markers were found, but not a Petiole pad we know",
+       "hint": "Check which pad you printed."
+      },
+      "pad_without_colour": {
+       "label": "This pad has no colour circles",
+       "hint": "Use a pad with colour circles: this workflow reads their colours."
+      },
+      "few_markers": {
+       "label": "Too few of the pad's markers are in view",
+       "hint": "Fit the whole pad in the photo, and keep leaves off its markers."
+      },
+      "tilted": {
+       "label": "The camera was tilted too far",
+       "hint": "Hold it straight above the pad."
+      },
+      "pad_too_small": {
+       "label": "The pad is too small in the photo",
+       "hint": "Move closer, until it fills about half the frame."
+      },
+      "pad_print_mismatch": {
+       "label": "The pad's markers are not the size its design says",
+       "hint": "Print it again at 100 %."
+      },
+      "white_clipped": {
+       "label": "The pad's white is washed out",
+       "hint": "Move out of direct sun."
+      },
+      "white_too_dark": {
+       "label": "The pad's white is too dark",
+       "hint": "Move to better light."
+      },
+      "uneven_light": {
+       "label": "A shadow falls across the pad",
+       "hint": "Light the whole pad evenly."
+      },
+      "circles_covered": {
+       "label": "The pad's colour circles are covered",
+       "hint": "Keep the leaf off the circles."
+      },
+      "circles_clipped": {
+       "label": "The pad's colour circles are washed out or too dark to read",
+       "hint": "Move to soft, even light, out of direct sun."
+      },
+      "circles_not_recognised": {
+       "label": "The pad's colour circles are not the colours its design says",
+       "hint": "Print the pad again in colour: a faded print, or one made in grey, can't be read."
+      },
+      "circle_shaded": {
+       "label": "A shadow crosses one of the colour circles",
+       "hint": "Light the whole pad evenly, with no shadow of the phone or your hand on it."
+      }
+     }
+    },
+    "warnings": {
+     "label": "Warnings",
+     "type": "string_list",
+     "required": true,
+     "allowedValues": [
+      "color_space_not_srgb",
+      "composite_image",
+      "digital_zoom",
+      "circles_covered",
+      "circles_clipped",
+      "circle_shaded"
+     ],
+     "valueWords": {
+      "color_space_not_srgb": {
+       "label": "The photo's colours are not in sRGB",
+       "hint": "Set the camera to save sRGB, if it offers it."
+      },
+      "composite_image": {
+       "label": "The photo was made of several shots, as HDR and night mode make it",
+       "hint": "Turn off HDR and night mode: they change the colours."
+      },
+      "digital_zoom": {
+       "label": "The photo was zoomed digitally",
+       "hint": "Move closer instead of zooming."
+      },
+      "circles_covered": {
+       "label": "The pad's colour circles are covered",
+       "hint": "Keep the leaf off the circles."
+      },
+      "circles_clipped": {
+       "label": "The pad's colour circles are washed out or too dark to read",
+       "hint": "Move to soft, even light, out of direct sun."
+      },
+      "circle_shaded": {
+       "label": "A shadow crosses one of the colour circles",
+       "hint": "Light the whole pad evenly, with no shadow of the phone or your hand on it."
+      }
+     }
+    }
+   }
+  }
+ }
+}

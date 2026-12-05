@@ -18,7 +18,7 @@ import (
 // then: status says which key is kept, not whose, and help also prints a
 // command's usage. Since then it has gained workflows (B1-C10), cancel
 // (B1-C13), completion (B1-C15), whose name widened the column of names
-// by a space, pads (B1-C18), and usage and doctor (B1-C16).
+// by a space, pads (B1-C18), usage and doctor (B1-C16), and check (B1-C12).
 func TestTheUsageIsWhatItWasWhenTyped(t *testing.T) {
 	want, err := os.ReadFile("testdata/usage.txt")
 	if err != nil {
@@ -40,7 +40,7 @@ func TestHelpForACommand(t *testing.T) {
 	if code := f.run("help", "measure"); code != ExitOK {
 		t.Fatalf("help measure: exit %d\n%s", code, f.output())
 	}
-	for _, want := range []string{"Usage: petiole measure [--again] [--daily-limit n] [--detach] [--dry-run] [--json] [--limit n] [--plain] [--workflow name] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n", `(default "leaf_area")`} {
+	for _, want := range []string{"Usage: petiole measure [--again] [--checked] [--daily-limit n] [--detach] [--dry-run] [--json] [--limit n] [--plain] [--workflow name] [folder or photo]\n", "Measure the photos of this folder, or of the one given.\n", "  -limit n\n", `(default "leaf_area")`} {
 		if !strings.Contains(f.stdout.String(), want) {
 			t.Errorf("help measure lacks %q:\n%s", want, f.stdout.String())
 		}
@@ -122,7 +122,7 @@ func TestTheReferenceHasEveryCommandAndFlag(t *testing.T) {
 			t.Errorf("%s: the usage prints the flags %v, the reference lists %v", command.Name, printed, listed)
 		}
 	}
-	if want := []string{"", "login", "measure", "cancel", "status", "usage", "workflows", "pads", "open", "logout", "doctor", "completion", "version", "help"}; !slices.Equal(names, want) {
+	if want := []string{"", "login", "measure", "check", "cancel", "status", "usage", "workflows", "pads", "open", "logout", "doctor", "completion", "version", "help"}; !slices.Equal(names, want) {
 		t.Errorf("the reference's commands are %q, not %q", names, want)
 	}
 	if code := f.run("upload"); code != ExitUsage {

@@ -116,14 +116,19 @@ type measuredLine struct {
 	// are those of its objects that carry one.
 	Objects  map[string]int `json:"objects,omitempty"`
 	Verdicts []verdictLine  `json:"verdicts,omitempty"`
-	Note     string         `json:"note,omitempty"`
-	Reason   string         `json:"reason,omitempty"`
+	// Ready says, for petiole check, whether the photo is ready for the
+	// workflow it was checked for.
+	Ready  *bool  `json:"ready,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type verdictLine struct {
 	Object  string   `json:"object"`
 	Verdict string   `json:"verdict"`
 	Reasons []string `json:"reasons"`
+	// Workflows are those a readiness of petiole check is of.
+	Workflows []string `json:"workflows,omitempty"`
 }
 
 type batchEventLine struct {
@@ -166,6 +171,8 @@ type doneLine struct {
 // writes nothing.
 type lines struct {
 	out *json.Encoder
+	// checking says whether a photo is ready, for petiole check.
+	checking *checking
 }
 
 func newLines(w io.Writer) *lines {
@@ -236,7 +243,12 @@ func (l *lines) event(event run.Event) {
 		again := event.Again
 		l.write(photoLine{lineHead: head(lineNotSent), File: event.Rel, Code: event.Code, Reason: event.Reason, Again: &again})
 	case run.Measured:
-		l.write(measuredLineOf(event))
+		line := measuredLineOf(event)
+		if l.checking != nil && event.Reason == "" && entry.Objects != nil && len(*entry.Objects) > 0 {
+			ready := l.checking.judge(*entry.Objects).ready
+			line.Ready = &ready
+		}
+		l.write(line)
 	case run.BatchMade:
 		batch(lineBatchMade)
 	case run.BatchStarted:
@@ -276,7 +288,7 @@ func measuredLineOf(event run.Event) measuredLine {
 				if reasons == nil {
 					reasons = []string{}
 				}
-				line.Verdicts = append(line.Verdicts, verdictLine{Object: object.Type, Verdict: verdict, Reasons: reasons})
+				line.Verdicts = append(line.Verdicts, verdictLine{Object: object.Type, Verdict: verdict, Reasons: reasons, Workflows: folder.Texts(object.Properties["workflows"])})
 			}
 		}
 	}

@@ -158,11 +158,33 @@ func Commands() []Command {
 				set.BoolVar(&o.detach, "detach", false, "send the photos, start their batches and leave, without following them: the next run follows them and reads their results")
 				set.IntVar(&o.limit, "limit", 0, "send at most `n` photos in this run")
 				set.IntVar(&o.dailyLimit, "daily-limit", 0, fmt.Sprintf("the organisation's batches may start `n` photos a day: %d unless it was raised, which a key cannot read", DefaultBatchDailyLimit))
+				set.BoolVar(&o.checked, "checked", false, "send only the photos whose latest check, by petiole check, said ready for the workflow: the others are not sent, and the table says why")
 				workflow := workflowFlag(set)
 				return func(ctx context.Context, env Env, args []string) int {
 					o.workflow = *workflow
 					return measure(ctx, env, o, args)
 				}
+			},
+		},
+		{
+			Name:    "check",
+			Args:    "[folder or photo]",
+			MaxArgs: 1,
+			Summary: "check that the photos of this folder, or the one given, are\nready for a workflow, before they are measured",
+			Exits: []ExitCode{
+				{ExitOK, "every photo checked is ready for the workflow"},
+				{ExitFailed, "a person should look: a photo to retake, or none checked; or it could not run, and said why"},
+				{ExitAgain, "not finished, and running it again goes on from here: stopped, the day's limit reached, photos still running or a result not read"},
+			},
+			complete: completePaths,
+			define: func(set *flag.FlagSet) runner {
+				var o checkOptions
+				set.StringVar(&o.workflow, flagWorkflow, Workflow, "check that the photos are ready for workflow `name`, one this key may use, or its id: petiole workflows lists them")
+				set.StringVar(&o.pad, "pad", "", "ask for the pad `id`, one of petiole pads: a photo of another is to retake")
+				set.IntVar(&o.sample, "sample", 0, "check `n` photos, spread evenly through the folder, and not all")
+				set.BoolVar(&o.plain, "plain", false, "a line a photo, even in a terminal")
+				set.BoolVar(&o.asJSON, "json", false, "write the check as JSON lines on stdout, as petiole measure --json does, a photo's with whether it is ready, and its words on stderr, for a script")
+				return func(ctx context.Context, env Env, args []string) int { return runCheck(ctx, env, o, args) }
 			},
 		},
 		{

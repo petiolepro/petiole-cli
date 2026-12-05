@@ -40,6 +40,7 @@ const (
 type measureOptions struct {
 	dryRun, plain, again bool
 	asJSON, detach       bool
+	checked              bool
 	limit, dailyLimit    int
 	workflow             string
 }
@@ -66,7 +67,7 @@ func measure(ctx context.Context, env Env, o measureOptions, paths []string) int
 		out = newLines(env.Stdout)
 		env.Stdout = env.Stderr
 	}
-	s, code := prepare(ctx, env, "petiole measure", path, o.workflow, o.limit, o.dailyLimit, o.again)
+	s, code := prepare(ctx, env, prepareOptions{name: "petiole measure", path: path, workflow: o.workflow, limit: o.limit, dailyLimit: o.dailyLimit, again: o.again, checked: o.checked})
 	if s == nil {
 		return code
 	}
@@ -95,7 +96,7 @@ func (s *session) plainRun(ctx context.Context) int {
 	env := s.env
 	code := s.code()
 	var result run.Result
-	t := newTally(s.registry)
+	t := newTally(s.registry, s.checking)
 	if s.work() == 0 {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	} else {
@@ -116,16 +117,15 @@ func (s *session) plainRun(ctx context.Context) int {
 				fmt.Fprintf(env.Stdout, "[%*d/%d]  %s  %s\n", len(fmt.Sprint(total)), count, total, event.Rel, words)
 			}
 		})
-		code = worse(code, summarise(env, s.base, s.record, result, t.counts, s.options.Detach))
+		code = worse(code, summarise(env, s.base, s.record, result, t.counts, s.options.Detach, s.words()))
 	}
 
 	summary, err := s.finish(result)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, "petiole measure:", err)
+		fmt.Fprintf(env.Stderr, "%s: %v\n", s.words().command, err)
 		code = ExitFailed
 	} else {
-		printTable(env, summary, s.registry)
-		printVersions(env, s.record, s.workflow)
+		code = worse(code, s.printEnd(summary))
 	}
 	s.lines.done(s, result, t.counts, summary, code)
 
@@ -145,6 +145,10 @@ type session struct {
 	// them, for any workflow but the leaf area, whose table is its own.
 	registry api.Registry
 	columns  []string
+	// checking makes the session petiole check's; nil for a measurement.
+	checking *checking
+	// unchecked are the photos --checked does not send, and why.
+	unchecked []folder.Left
 	// batches says the API takes batches, and the run sends them.
 	batches    bool
 	limitGiven bool
@@ -165,10 +169,21 @@ type session struct {
 	today      time.Time
 }
 
+// prepareOptions say what prepare makes ready: under the command's name,
+// the folder or photo, the workflow, and the run's limits; with checked,
+// only the photos whose check said ready; with checking, a check.
+type prepareOptions struct {
+	name, path, workflow string
+	limit, dailyLimit    int
+	again, checked       bool
+	checking             *checking
+}
+
 // prepare does all that comes before the first photo is sent, of the
 // workflow given. What stops it is said on stderr, under name, and the
 // session is then nil.
-func prepare(ctx context.Context, env Env, name, path, workflow string, limit, dailyLimit int, again bool) (*session, int) {
+func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
+	name, path, workflow, limit, dailyLimit, again := o.name, o.path, o.workflow, o.limit, o.dailyLimit, o.again
 	if _, err := os.Stat(path); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: no folder or photo at %s.\n", name, path)
 		return nil, ExitUsage
@@ -178,14 +193,23 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 		return nil, code
 	}
 	s := newSession(env, client, base, workflow)
-	s.dailyLimit = dailyLimit
+	s.dailyLimit, s.checking = dailyLimit, o.checking
 	workflows, err := keyWorkflows(ctx, env, s.client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed
 	}
+	if s.checking != nil && !slices.ContainsFunc(workflows, func(w api.Workflow) bool { return folder.Calls(checkWorkflow, w.ID) }) {
+		fmt.Fprintf(env.Stderr, "%s: this key may not use %s, the platform's check of photos. %s\n", name, checkWorkflow, checkKeyWords)
+		return nil, ExitFailed
+	}
 	if !s.choose(ctx, name, workflows, workflow) {
 		return nil, ExitFailed
+	}
+	if s.checking != nil {
+		if ok, code := s.checking.chooseTarget(ctx, s, name, workflows); !ok {
+			return nil, code
+		}
 	}
 
 	// An API with batches sends the photos in them: they run together,
@@ -212,10 +236,17 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	}
 
 	where, _ := filepath.Abs(path)
-	fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
+	if s.checking != nil {
+		fmt.Fprintln(env.Stdout, s.checking.firstLine(s, where))
+	} else {
+		fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
+	}
 	if s.check, err = folder.Scan(path, s.takes); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: the folder could not be read: %v\n", name, err)
 		return nil, ExitFailed
+	}
+	if s.checking != nil {
+		s.checking.takeSample(&s.check)
 	}
 	if s.record, err = folder.LoadRecord(s.check.Root, s.workflow.ID); err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %v\n", name, err)
@@ -229,6 +260,9 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 	s.plan = s.record.Plan(s.check, again, s.workflow.AlgorithmVersion)
 	if ctx.Err() != nil {
 		fmt.Fprintln(env.Stdout, "Stopped before anything was sent.")
+		return nil, ExitFailed
+	}
+	if o.checked && !s.keepChecked(ctx, name, workflows) {
 		return nil, ExitFailed
 	}
 
@@ -253,7 +287,7 @@ func prepare(ctx context.Context, env Env, name, path, workflow string, limit, d
 		toSend = toSend[:left]
 	}
 	s.plan.Send = toSend
-	s.notSent = append(append([]folder.Left{}, s.check.Left...), s.plan.Unread...)
+	s.notSent = append(append(append([]folder.Left{}, s.check.Left...), s.plan.Unread...), s.unchecked...)
 
 	return s, ExitOK
 }
@@ -367,7 +401,7 @@ func (s *session) code() int {
 // printCheck says the check, and the day's analyses.
 func (s *session) printCheck() {
 	env := s.env
-	printCheck(env, s.check, s.plan, s.notSent, s.toSend, s.following())
+	printCheck(env, s.check, s.plan, s.notSent, s.toSend, s.following(), s.words())
 	switch {
 	case s.usageErr != nil:
 		fmt.Fprintf(env.Stdout, "This key's analyses of today could not be read (%s); counting none.\n", explain(s.usageErr, s.base))
@@ -418,11 +452,42 @@ func (s *session) finish(result run.Result) (folder.Summary, error) {
 			why = append(why, folder.Left{Rel: rel, Code: folder.CodeNotSent, Reason: "the run stopped before it was sent; run petiole measure again"})
 		}
 	}
-	summary, err := folder.WriteTable(s.check, s.record, why, s.columns)
+	var summary folder.Summary
+	var err error
+	if s.checking != nil {
+		summary, err = folder.WriteCheckTable(s.check, s.record, why, s.checking.columns(s), s.checking.cells(s))
+	} else {
+		summary, err = folder.WriteTable(s.check, s.record, why, s.columns)
+	}
 	if err != nil {
 		return summary, fmt.Errorf("the table could not be written to %s: %v", summary.Path, folder.ReasonOf(err))
 	}
 	return summary, nil
+}
+
+// printEnd says what the run's table holds, and returns the exit code it
+// calls for: a check's verdicts, or what was measured.
+func (s *session) printEnd(summary folder.Summary) int {
+	if s.checking != nil {
+		return s.checking.printEnd(s, summary)
+	}
+	printTable(s.env, summary, s.registry)
+	printVersions(s.env, s.record, s.workflow)
+
+	return ExitOK
+}
+
+// runWords are the words a run is said in: its command, and what became
+// of a photo that ended, measured or checked.
+type runWords struct {
+	command, done, notDone string
+}
+
+func (s *session) words() runWords {
+	if s.checking != nil {
+		return runWords{"petiole check", "checked", "not checked"}
+	}
+	return runWords{"petiole measure", "measured", "not measured"}
 }
 
 func printTable(env Env, summary folder.Summary, registry api.Registry) {
@@ -450,10 +515,12 @@ type counts struct {
 type tally struct {
 	counts   counts
 	registry api.Registry
+	// checking says a photo's line as petiole check says it.
+	checking *checking
 }
 
-func newTally(registry api.Registry) *tally {
-	return &tally{registry: registry}
+func newTally(registry api.Registry, checking *checking) *tally {
+	return &tally{registry: registry, checking: checking}
 }
 
 // take counts an event and says its photo's line; "" for an event that
@@ -481,6 +548,9 @@ func (t *tally) take(event run.Event) string {
 		t.counts.measured++
 		if event.Reason != "" && !event.Entry.ResultGone {
 			t.counts.unread++
+		}
+		if t.checking != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
+			return t.checking.words(t.checking.judge(*event.Entry.Objects))
 		}
 		return measuredWords(event, t.registry)
 	case run.Refused:
@@ -732,7 +802,7 @@ func usedOn(ctx context.Context, client *api.Client, day time.Time) (int, error)
 	return used, nil
 }
 
-func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.Left, toSend, following int) {
+func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.Left, toSend, following int, w runWords) {
 	rows := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', tabwriter.AlignRight)
 	row := func(count int, what string) {
 		if count > 0 {
@@ -740,8 +810,8 @@ func printCheck(env Env, check folder.Check, plan folder.Plan, notSent []folder.
 		}
 	}
 	row(toSend, plural(toSend, "photo", "photos")+" to send")
-	row(plan.Measured, "measured before")
-	row(plan.NotMeasured-plan.Earlier, "not measured before, and not sent again: the same photo would end the same way")
+	row(plan.Measured, w.done+" before")
+	row(plan.NotMeasured-plan.Earlier, w.notDone+" before, and not sent again: the same photo would end the same way")
 	row(plan.Earlier, "not measured by an earlier version of the measurement, and not sent again: the version live now may measure them")
 	row(following, "still under way from an earlier run: followed, not sent again")
 	row(plan.Stopped, "not run, as a batch stopped before them: --again sends them")
@@ -782,14 +852,14 @@ func codeAndReason(code, reason string) string {
 }
 
 // summarise says how the run ended, and returns its exit code.
-func summarise(env Env, base string, record *folder.Record, result run.Result, c counts, detached bool) int {
+func summarise(env Env, base string, record *folder.Record, result run.Result, c counts, detached bool, w runWords) int {
 	var parts []string
 	for _, part := range []struct {
 		n     int
 		words string
 	}{
-		{c.measured, "measured"},
-		{c.notMeasured, "not measured"},
+		{c.measured, w.done},
+		{c.notMeasured, w.notDone},
 		{c.failed, "failed"},
 		{c.refused, "refused"},
 		{c.notSent, "not sent"},
@@ -814,8 +884,8 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	unsent, running, waiting := len(result.Unsent), len(result.Running), len(result.Waiting)
 	switch {
 	case result.Quota != nil && unsent == 0:
-		fmt.Fprintf(env.Stdout, "The day's analyses are used up: %s The batch waits, its photos uploaded: run petiole measure again after midnight UTC, in %s, to start it, within a day of its making.\n",
-			result.Quota.Detail, untilMidnight(time.Now().UTC()))
+		fmt.Fprintf(env.Stdout, "The day's analyses are used up: %s The batch waits, its photos uploaded: run %s again after midnight UTC, in %s, to start it, within a day of its making.\n",
+			result.Quota.Detail, w.command, untilMidnight(time.Now().UTC()))
 	case result.Quota != nil:
 		fmt.Fprintf(env.Stdout, "The day's analyses are used up: %s %d %s not sent; run again after midnight UTC, in %s.\n",
 			result.Quota.Detail, unsent, plural(unsent, "photo was", "photos were"), untilMidnight(time.Now().UTC()))
@@ -824,11 +894,11 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 	case len(result.Cancelled) > 0:
 		fmt.Fprintf(env.Stdout, "Cancelled %s on the platform: %s.\n", plural(len(result.Cancelled), "the batch", "the batches"), strings.Join(result.Cancelled, ", "))
 	case result.Err != nil:
-		fmt.Fprintln(env.Stderr, "petiole measure:", stopWords(result.Err, base))
+		fmt.Fprintf(env.Stderr, "%s: %s\n", w.command, stopWords(result.Err, base))
 	}
 	if waiting > 0 && result.Quota == nil {
-		fmt.Fprintf(env.Stdout, "%d %s in a batch that has not started, and runs nothing until the next run starts it: run `petiole measure` again within a day of its making, or it expires and its photos are sent again.\n",
-			waiting, plural(waiting, "photo waits", "photos wait"))
+		fmt.Fprintf(env.Stdout, "%d %s in a batch that has not started, and runs nothing until the next run starts it: run `%s` again within a day of its making, or it expires and its photos are sent again.\n",
+			waiting, plural(waiting, "photo waits", "photos wait"), w.command)
 	}
 	if (running > 0 && result.Quota == nil) || unsent > 0 {
 		var what []string
@@ -839,7 +909,7 @@ func summarise(env Env, base string, record *folder.Record, result run.Result, c
 			what = append(what, fmt.Sprintf("%d %s not sent", unsent, plural(unsent, "photo was", "photos were")))
 		}
 		if len(what) > 0 {
-			fmt.Fprintf(env.Stdout, "%s: run `petiole measure` again to follow and send the rest.\n", capitalise(strings.Join(what, ", and ")))
+			fmt.Fprintf(env.Stdout, "%s: run `%s` again to follow and send the rest.\n", capitalise(strings.Join(what, ", and ")), w.command)
 		}
 	}
 	if c.failed > 0 || c.notSent > 0 || c.sentAgain > 0 {

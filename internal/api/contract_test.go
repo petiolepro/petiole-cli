@@ -440,6 +440,14 @@ func TestTheRegistryIsTheSpecs(t *testing.T) {
 			t.Errorf("PropertyDefinition.%s is not required", field)
 		}
 	}
+	// A value's words: its label required, its hint not.
+	if got := s.Components.Schemas["PropertyDefinition"].Properties["valueWords"].AdditionalProperties.Ref; got != "#/components/schemas/ValueWords" {
+		t.Errorf("PropertyDefinition.valueWords holds %s", got)
+	}
+	known(t, s, "ValueWords", ValueWords{})
+	if required := s.Components.Schemas["ValueWords"].Required; !slices.Equal(required, []string{"label"}) {
+		t.Errorf("ValueWords requires %q", required)
+	}
 }
 
 // The pads are GET /v1/pads's: the registry, each pad's fields, its

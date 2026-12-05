@@ -58,6 +58,10 @@ type fakeAPI struct {
 	// leaf_greenness_v1.
 	withoutLeafArea bool
 	greenness       bool
+	// photoCheck lists photo_check_v1, the platform's check of photos.
+	photoCheck bool
+	// pads is the registry of pads, testdata's.
+	pads []byte
 	// version is the leaf area's measurement live now; an analysis
 	// keeps the one live when it was made, and its result names it.
 	version string
@@ -127,8 +131,30 @@ var aPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":1,"objec
 	`"clipped_shadows":0.002,"clipped_highlights":0.01,"megapixels":12.2,"long_side_px":4032,"plant_fraction":0.27,"pad":"found","verdict":"measurable","reasons":[]}}`)
 
 // fakeTakes are the workflows the fake takes analyses of, with the
-// object a photo of each holds when no outcome says otherwise.
-var fakeTakes = map[string]json.RawMessage{folder.LeafArea: aLeaf, "image_quality_v1": aPhoto, "leaf_greenness_v1": aGreenLeaf}
+// objects a photo of each holds when no outcome says otherwise.
+var fakeTakes = map[string][]json.RawMessage{
+	folder.LeafArea: {aLeaf}, "image_quality_v1": {aPhoto}, "leaf_greenness_v1": {aGreenLeaf},
+	"photo_check_v1": {aCheckedPhoto, aFourColourPad, aColourReference, aReadiness(`["calibration","leaf_area"]`, "ready"), aReadiness(`["leaf_greenness"]`, "ready")},
+}
+
+// aCheckedPhoto, aFourColourPad and aColourReference are what the check
+// finds of a photo with no outcome of its own: a sharp photo of the pad
+// with four colours, which it can read.
+var (
+	aCheckedPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":2,"objectId":"photo","properties":{"sharpness":640.5,"mean_luminance":0.48,` +
+		`"clipped_shadows":0.002,"clipped_highlights":0.01,"megapixels":12.2,"long_side_px":4032,"plant_fraction":0.27,"pad":"found","verdict":"measurable","reasons":[],"warnings":[]}}`)
+	aFourColourPad = json.RawMessage(`{"objectType":"calibration_pad","objectTypeVersion":2,"objectId":"pad","properties":{"design":"ring-orig-ygdc","dictionary":"DICT_ARUCO_ORIGINAL",` +
+		`"markers_found":20,"scale_px_per_cm":61.5,"tilt_deg":4.2,"verdict":"calibrated","reasons":[]}}`)
+	aColourReference = json.RawMessage(`{"objectType":"color_reference","objectTypeVersion":1,"objectId":"color_reference","properties":{"design":"ring-orig-ygdc","model":"white_black","verdict":"usable","reasons":[]}}`)
+)
+
+// aReadiness is the check's verdict for the workflows named, a JSON list,
+// with the reasons given.
+func aReadiness(workflows, verdict string, reasons ...string) json.RawMessage {
+	list, _ := json.Marshal(append([]string{}, reasons...))
+	return json.RawMessage(`{"objectType":"readiness","objectTypeVersion":1,"objectId":"readiness","properties":{"workflows":` + workflows +
+		`,"verdict":"` + verdict + `","reasons":` + string(list) + `,"warnings":[]}}`)
+}
 
 // aLeaf is the leaf of a photo with no outcome of its own: a square in
 // the middle of it, of 10 cm2.
@@ -167,6 +193,9 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		t.Fatal(err)
 	}
 	f.registry = registry
+	if f.pads, err = os.ReadFile(filepath.Join("testdata", "pads.json")); err != nil {
+		t.Fatal(err)
+	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 
@@ -218,7 +247,12 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			leafArea = ""
 		}
 		if f.greenness {
-			leafArea += `,{"id":"leaf_greenness_v1","object":"workflow","name":"Leaf greenness","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf","color_reference"],"algorithmVersion":"` + f.version + `"}`
+			leafArea += `,{"id":"leaf_greenness_v1","object":"workflow","name":"Leaf greenness","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true,` +
+				`"pad":{"designs":["ring-orig-gd","ring-orig-ygdc","ring-4x4-olbm","ring-4x4-kpnw"],"needs":["scale","color"]}},"objectTypes":["leaf","color_reference"],"algorithmVersion":"` + f.version + `"}`
+		}
+		if f.photoCheck {
+			leafArea += `,{"id":"photo_check_v1","object":"workflow","name":"Photo check","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":20971520,"requiresCalibrationPad":false},` +
+				`"objectTypes":["photo","calibration_pad","color_reference","readiness"],"algorithmVersion":"1.0.0"}`
 		}
 		w.Write([]byte(`{"object":"list","data":[` +
 			`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1000,"requiresCalibrationPad":true},"objectTypes":["calibration_pad"],"algorithmVersion":"1.0.0"},` +
@@ -226,6 +260,8 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			leafArea + `],"hasMore":false}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/object-types":
 		w.Write(f.registry)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/pads":
+		w.Write(f.pads)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/usage":
 		day := time.Now().UTC().Format(time.DateOnly)
 		if r.URL.Query().Get("from") != day || r.URL.Query().Get("to") != day {
@@ -355,7 +391,7 @@ func (f *fakeAPI) ending(a *fakeAnalysis, data []byte) {
 	case bytes.Contains(data, []byte("fail")):
 		a.ends, a.code, a.reason = "failed", "model_unavailable", "Why: model_unavailable."
 	default:
-		a.objects = []json.RawMessage{fakeTakes[a.workflow]}
+		a.objects = fakeTakes[a.workflow]
 	}
 }
 

@@ -27,7 +27,11 @@ const frameEvery = 150 * time.Millisecond
 // starts at once and leaves at the end. Either way it says the run in
 // plain lines once the terminal is given back.
 func live(ctx context.Context, env Env, s *session, interactive bool) int {
-	model := tui.NewModel(folder.Name(s.workflow.ID), s.check.Root, s.checkSummary(), s.rels())
+	title := folder.Name(s.workflow.ID)
+	if s.checking != nil {
+		title += " for " + s.checking.slug
+	}
+	model := tui.NewModel(title, s.check.Root, s.checkSummary(), s.rels())
 	model.Color = env.Getenv(EnvNoColor) == ""
 	for _, follow := range s.plan.Follow {
 		model.Set(follow.Rel, tui.Queued, "sent by an earlier run")
@@ -59,7 +63,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	s.options.Cancel = cancelRun
 	cancelAsked, cancelling := false, false
 	results := make(chan run.Result, 1)
-	t := newTally(s.registry)
+	t := newTally(s.registry, s.checking)
 	var result run.Result
 	var summary folder.Summary
 	var finishErr error
@@ -156,7 +160,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	s.printCheck()
 	switch {
 	case finishErr != nil:
-		fmt.Fprintln(env.Stderr, "petiole:", finishErr)
+		fmt.Fprintf(env.Stderr, "%s: %v\n", s.words().command, finishErr)
 		return ExitFailed
 	case !wrote:
 		fmt.Fprintln(env.Stdout, "Nothing was sent.")
@@ -164,14 +168,12 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	}
 	code := s.code()
 	if executed {
-		code = worse(code, summarise(env, s.base, s.record, result, t.counts, false))
+		code = worse(code, summarise(env, s.base, s.record, result, t.counts, false, s.words()))
 	} else {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	}
-	printTable(env, summary, s.registry)
-	printVersions(env, s.record, s.workflow)
 
-	return code
+	return worse(code, s.printEnd(summary))
 }
 
 // show puts a run's event on the view, and counts it.
@@ -213,6 +215,15 @@ func show(model *tui.Model, t *tally, event run.Event) {
 		}
 	case run.Measured:
 		detail := strings.TrimLeft(strings.TrimPrefix(words, "measured"), ":;, ")
+		if t.checking != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
+			if t.checking.judge(*event.Entry.Objects).ready {
+				model.Set(rel, tui.Measured, words)
+			} else {
+				model.Set(rel, tui.NotMeasured, words)
+				model.Problem(rel, words)
+			}
+			break
+		}
 		switch {
 		case event.Reason != "":
 			model.Set(rel, tui.Measured, detail)
@@ -279,8 +290,8 @@ func (s *session) checkSummary() []string {
 		}
 	}
 	add(s.toSend, plural(s.toSend, "photo", "photos")+" to send")
-	add(s.plan.Measured, "measured before")
-	add(s.plan.NotMeasured, "not measured before")
+	add(s.plan.Measured, s.words().done+" before")
+	add(s.plan.NotMeasured, s.words().notDone+" before")
 	add(s.following(), "still under way from before")
 	add(s.plan.Stopped, "not run by a batch's stop (--again)")
 	add(len(s.notSent), "not sent (f says why)")
@@ -324,6 +335,9 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 		return "petiole: " + err.Error()
 	}
 	table := tableWords(summary, s.registry)
+	if s.checking != nil {
+		table = s.checking.doneWords(s, summary)
+	}
 	if rel, err := filepath.Rel(s.check.Root, summary.Path); err == nil {
 		table = strings.Replace(table, summary.Path, rel, 1)
 	}

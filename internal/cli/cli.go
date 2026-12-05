@@ -268,7 +268,7 @@ func alone(ctx context.Context, env Env, workflow string) int {
 			return ExitOK
 		}
 	}
-	s, code := prepare(ctx, env, "petiole", ".", workflow, 0, 0, false)
+	s, code := prepare(ctx, env, prepareOptions{name: "petiole", path: ".", workflow: workflow})
 	if s == nil {
 		return code
 	}

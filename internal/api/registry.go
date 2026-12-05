@@ -40,6 +40,18 @@ type PropertyDefinition struct {
 	// media_ type.
 	Type string `json:"type"`
 	Unit string `json:"unit"`
+	// ValueWords are each allowed value in a person's words, by value: a
+	// reason to retake a photo, a warning or a verdict.
+	ValueWords map[string]ValueWords `json:"valueWords,omitempty"`
+}
+
+// ValueWords say a property's value to a person: what it is, or what is
+// wrong, and what to do about it.
+type ValueWords struct {
+	// Label is a sentence without its full stop.
+	Label string `json:"label"`
+	// Hint is one or two sentences with their full stops.
+	Hint string `json:"hint,omitempty"`
 }
 
 // Property is a property of an object type, by its name.
@@ -137,6 +149,21 @@ func (r Registry) Label(objectType string, n int) string {
 	}
 
 	return fmt.Sprintf("%d %s", n, label)
+}
+
+// Words are a value of an object type's property in a person's words, as
+// the registry says them; the value itself, as its label, when the
+// registry has no words for it.
+func (r Registry) Words(objectType, property, value string) ValueWords {
+	for _, p := range r.ObjectTypes[objectType].Properties {
+		if p.Name == property {
+			if words, ok := p.ValueWords[value]; ok && words.Label != "" {
+				return words
+			}
+		}
+	}
+
+	return ValueWords{Label: value}
 }
 
 // ObjectTypes reads the object-types registry.
