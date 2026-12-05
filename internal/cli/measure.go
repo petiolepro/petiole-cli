@@ -96,7 +96,7 @@ func (s *session) plainRun(ctx context.Context) int {
 	env := s.env
 	code := s.code()
 	var result run.Result
-	t := newTally(s.registry, s.checking)
+	t := newTally(s.registry, s.mode)
 	if s.work() == 0 {
 		fmt.Fprintln(env.Stdout, "Nothing new to send.")
 	} else {
@@ -145,7 +145,9 @@ type session struct {
 	// them, for any workflow but the leaf area, whose table is its own.
 	registry api.Registry
 	columns  []string
-	// checking makes the session petiole check's; nil for a measurement.
+	// mode makes the session petiole check's or petiole correct's; nil
+	// for a measurement. checking is the check's.
+	mode     mode
 	checking *checking
 	// unchecked are the photos --checked does not send, and why.
 	unchecked []folder.Left
@@ -171,12 +173,31 @@ type session struct {
 
 // prepareOptions say what prepare makes ready: under the command's name,
 // the folder or photo, the workflow, and the run's limits; with checked,
-// only the photos whose check said ready; with checking, a check.
+// only the photos whose check said ready; with checking, a check, and
+// with mode, another command's run of the workflow.
 type prepareOptions struct {
 	name, path, workflow string
 	limit, dailyLimit    int
 	again, checked       bool
 	checking             *checking
+	mode                 mode
+}
+
+// A mode is what a command makes of measure's session: how a photo's
+// line, the table, the last lines and the first are said.
+type mode interface {
+	// firstLine says what the run is, of the folder where.
+	firstLine(s *session, where string) string
+	// line says a photo's result, and whether it is as hoped.
+	line(objects []folder.Object) (string, bool)
+	// finish writes the table, and what else the run writes.
+	finish(s *session, why []folder.Left) (folder.Summary, error)
+	// printEnd says the last lines, and returns the exit code they call
+	// for; doneWords says them in the live view's last line.
+	printEnd(s *session, summary folder.Summary) int
+	doneWords(s *session, summary folder.Summary) string
+	commandWords() runWords
+	title(s *session) string
 }
 
 // prepare does all that comes before the first photo is sent, of the
@@ -193,14 +214,17 @@ func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
 		return nil, code
 	}
 	s := newSession(env, client, base, workflow)
-	s.dailyLimit, s.checking = dailyLimit, o.checking
+	s.dailyLimit, s.checking, s.mode = dailyLimit, o.checking, o.mode
+	if o.checking != nil {
+		s.mode = o.checking
+	}
 	workflows, err := keyWorkflows(ctx, env, s.client, base)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %s\n", name, explain(err, base))
 		return nil, ExitFailed
 	}
-	if s.checking != nil && !slices.ContainsFunc(workflows, func(w api.Workflow) bool { return folder.Calls(checkWorkflow, w.ID) }) {
-		fmt.Fprintf(env.Stderr, "%s: this key may not use %s, the platform's check of photos. %s\n", name, checkWorkflow, checkKeyWords)
+	if s.mode != nil && !slices.ContainsFunc(workflows, func(w api.Workflow) bool { return folder.Calls(workflow, w.ID) }) {
+		fmt.Fprintf(env.Stderr, "%s: this key may not use %s. %s\n", name, workflow, openKeyWords)
 		return nil, ExitFailed
 	}
 	if !s.choose(ctx, name, workflows, workflow) {
@@ -236,8 +260,8 @@ func prepare(ctx context.Context, env Env, o prepareOptions) (*session, int) {
 	}
 
 	where, _ := filepath.Abs(path)
-	if s.checking != nil {
-		fmt.Fprintln(env.Stdout, s.checking.firstLine(s, where))
+	if s.mode != nil {
+		fmt.Fprintln(env.Stdout, s.mode.firstLine(s, where))
 	} else {
 		fmt.Fprintf(env.Stdout, "Checking %s for %s, which takes %s up to %s.\n", where, folder.Name(s.workflow.ID), folder.TypeNames(s.takes.Types), folder.Size(s.takes.MaxBytes))
 	}
@@ -454,8 +478,8 @@ func (s *session) finish(result run.Result) (folder.Summary, error) {
 	}
 	var summary folder.Summary
 	var err error
-	if s.checking != nil {
-		summary, err = folder.WriteCheckTable(s.check, s.record, why, s.checking.columns(s), s.checking.cells(s))
+	if s.mode != nil {
+		summary, err = s.mode.finish(s, why)
 	} else {
 		summary, err = folder.WriteTable(s.check, s.record, why, s.columns)
 	}
@@ -468,8 +492,8 @@ func (s *session) finish(result run.Result) (folder.Summary, error) {
 // printEnd says what the run's table holds, and returns the exit code it
 // calls for: a check's verdicts, or what was measured.
 func (s *session) printEnd(summary folder.Summary) int {
-	if s.checking != nil {
-		return s.checking.printEnd(s, summary)
+	if s.mode != nil {
+		return s.mode.printEnd(s, summary)
 	}
 	printTable(s.env, summary, s.registry)
 	printVersions(s.env, s.record, s.workflow)
@@ -484,8 +508,8 @@ type runWords struct {
 }
 
 func (s *session) words() runWords {
-	if s.checking != nil {
-		return runWords{"petiole check", "checked", "not checked"}
+	if s.mode != nil {
+		return s.mode.commandWords()
 	}
 	return runWords{"petiole measure", "measured", "not measured"}
 }
@@ -515,12 +539,12 @@ type counts struct {
 type tally struct {
 	counts   counts
 	registry api.Registry
-	// checking says a photo's line as petiole check says it.
-	checking *checking
+	// mode says a photo's line as petiole check or correct says it.
+	mode mode
 }
 
-func newTally(registry api.Registry, checking *checking) *tally {
-	return &tally{registry: registry, checking: checking}
+func newTally(registry api.Registry, mode mode) *tally {
+	return &tally{registry: registry, mode: mode}
 }
 
 // take counts an event and says its photo's line; "" for an event that
@@ -549,8 +573,9 @@ func (t *tally) take(event run.Event) string {
 		if event.Reason != "" && !event.Entry.ResultGone {
 			t.counts.unread++
 		}
-		if t.checking != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
-			return t.checking.words(t.checking.judge(*event.Entry.Objects))
+		if t.mode != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
+			words, _ := t.mode.line(*event.Entry.Objects)
+			return words
 		}
 		return measuredWords(event, t.registry)
 	case run.Refused:

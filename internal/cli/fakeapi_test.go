@@ -58,8 +58,10 @@ type fakeAPI struct {
 	// leaf_greenness_v1.
 	withoutLeafArea bool
 	greenness       bool
-	// photoCheck lists photo_check_v1, the platform's check of photos.
-	photoCheck bool
+	// photoCheck lists photo_check_v1, the platform's check of photos, and
+	// colourCalibration color_calibration_v1.
+	photoCheck        bool
+	colourCalibration bool
 	// pads is the registry of pads, testdata's.
 	pads []byte
 	// version is the leaf area's measurement live now; an analysis
@@ -134,8 +136,19 @@ var aPhoto = json.RawMessage(`{"objectType":"photo","objectTypeVersion":1,"objec
 // objects a photo of each holds when no outcome says otherwise.
 var fakeTakes = map[string][]json.RawMessage{
 	folder.LeafArea: {aLeaf}, "image_quality_v1": {aPhoto}, "leaf_greenness_v1": {aGreenLeaf},
-	"photo_check_v1": {aCheckedPhoto, aFourColourPad, aColourReference, aReadiness(`["calibration","leaf_area"]`, "ready"), aReadiness(`["leaf_greenness"]`, "ready")},
+	"photo_check_v1":       {aCheckedPhoto, aFourColourPad, aColourReference, aReadiness(`["calibration","leaf_area"]`, "ready"), aReadiness(`["leaf_greenness"]`, "ready")},
+	"color_calibration_v1": {aWhite, aPadFillingThePhoto},
 }
+
+// aWhite is a colour reference that takes a mid grey for the pad's white,
+// and aPadFillingThePhoto a pad whose plane is the photo: its middle the
+// pad's centre, 160 mm across.
+var (
+	aWhite = json.RawMessage(`{"objectType":"color_reference","objectTypeVersion":1,"objectId":"color_reference","properties":{"design":"ring-orig-ygdc","model":"white",` +
+		`"white_rgb":[0.2158605,0.2158605,0.2158605],"verdict":"usable","reasons":[]}}`)
+	aPadFillingThePhoto = json.RawMessage(`{"objectType":"calibration_pad","objectTypeVersion":2,"objectId":"pad","properties":{"design":"ring-orig-ygdc","markers_found":20,` +
+		`"scale_px_per_cm":10,"tilt_deg":0,"homography":[160,0,-80,0,-160,80,0,0,1],"verdict":"calibrated","reasons":[]}}`)
+)
 
 // aCheckedPhoto, aFourColourPad and aColourReference are what the check
 // finds of a photo with no outcome of its own: a sharp photo of the pad
@@ -249,6 +262,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		if f.greenness {
 			leafArea += `,{"id":"leaf_greenness_v1","object":"workflow","name":"Leaf greenness","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":1048576,"requiresCalibrationPad":true,` +
 				`"pad":{"designs":["ring-orig-gd","ring-orig-ygdc","ring-4x4-olbm","ring-4x4-kpnw"],"needs":["scale","color"]}},"objectTypes":["leaf","color_reference"],"algorithmVersion":"` + f.version + `"}`
+		}
+		if f.colourCalibration {
+			leafArea += `,{"id":"color_calibration_v1","object":"workflow","name":"Colour calibration","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":20971520,"requiresCalibrationPad":true},` +
+				`"objectTypes":["color_reference","calibration_pad"],"algorithmVersion":"1.0.0"}`
 		}
 		if f.photoCheck {
 			leafArea += `,{"id":"photo_check_v1","object":"workflow","name":"Photo check","description":"d","inputs":{"mimeTypes":["image/jpeg","image/png"],"maxSizeBytes":20971520,"requiresCalibrationPad":false},` +

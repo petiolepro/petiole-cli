@@ -242,42 +242,58 @@ func orient(stored *image.RGBA, orientation int) *image.RGBA {
 // Orientation is a JPEG's EXIF orientation, 1 to 8: how it is to be turned
 // to be shown upright. 1 when it says none, or is no JPEG.
 func Orientation(data []byte) int {
+	orientation := 1
+	jpegSegments(data, func(marker byte, segment []byte) bool {
+		if marker == 0xe1 && bytes.HasPrefix(segment, []byte("Exif\x00\x00")) {
+			if found, ok := exifOrientation(segment[6:]); ok {
+				orientation = found
+				return false
+			}
+		}
+		return true
+	})
+
+	return orientation
+}
+
+// jpegSegments gives visit each segment of a JPEG before its image's data,
+// its marker and its bytes, until visit says to stop. A file that is no
+// JPEG has none.
+func jpegSegments(data []byte, visit func(marker byte, segment []byte) bool) {
 	reader := bufio.NewReader(bytes.NewReader(data))
 	var marker [2]byte
 	if _, err := io.ReadFull(reader, marker[:]); err != nil || marker != [2]byte{0xff, 0xd8} {
-		return 1
+		return
 	}
 	for {
 		if _, err := io.ReadFull(reader, marker[:]); err != nil || marker[0] != 0xff {
-			return 1
+			return
 		}
 		for marker[1] == 0xff {
 			b, err := reader.ReadByte()
 			if err != nil {
-				return 1
+				return
 			}
 			marker[1] = b
 		}
-		// The image's data begins, or it ends: no orientation before it.
+		// The image's data begins, or it ends.
 		if marker[1] == 0xda || marker[1] == 0xd9 {
-			return 1
+			return
 		}
 		var size [2]byte
 		if _, err := io.ReadFull(reader, size[:]); err != nil {
-			return 1
+			return
 		}
 		length := int(binary.BigEndian.Uint16(size[:])) - 2
 		if length < 0 {
-			return 1
+			return
 		}
 		segment := make([]byte, length)
 		if _, err := io.ReadFull(reader, segment); err != nil {
-			return 1
+			return
 		}
-		if marker[1] == 0xe1 && bytes.HasPrefix(segment, []byte("Exif\x00\x00")) {
-			if orientation, ok := exifOrientation(segment[6:]); ok {
-				return orientation
-			}
+		if !visit(marker[1], segment) {
+			return
 		}
 	}
 }

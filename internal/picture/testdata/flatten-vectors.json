@@ -1,0 +1,271 @@
+{
+  "description": "Where a flattened image puts a photo's points: the docs' Coordinates page, \"The pad's plane, seen from above\". A point's photo pixels over the photo's width and height are its fractions; the homography, as calibration_pad version 2 gives it, takes them to millimetres on the pad; the flattened image's column is (x + halfMm) * pixelsPerMm and its row (halfMm - y) * pixelsPerMm, a pixel's place being its centre's. Each point is a marker's centre in the photo, as the pad's fit used it; padMm and flattenedPx are what the homography makes of it, to the rounding shown. A client that flattens a photo, as Petiole's command line does, is held to it.",
+  "pixelsPerMm": 10,
+  "halfMm": 80,
+  "size": 1601,
+  "photos": [
+    {
+      "photo": "ring_001.jpg",
+      "design": "ring-orig",
+      "width": 1280,
+      "height": 1707,
+      "homography": [
+        114.134453,
+        146.082099,
+        -129.67146,
+        110.14395,
+        -150.929395,
+        13.7157342,
+        -0.0159810533,
+        -0.0396577188,
+        1.0
+      ],
+      "points": [
+        {
+          "marker": 1,
+          "photoPx": [
+            1029.25,
+            1157.5
+          ],
+          "padMm": [
+            63.6923,
+            -0.0636
+          ],
+          "flattenedPx": [
+            1436.923,
+            800.636
+          ]
+        },
+        {
+          "marker": 2,
+          "photoPx": [
+            683.25,
+            1309.0
+          ],
+          "padMm": [
+            45.0277,
+            -44.9813
+          ],
+          "flattenedPx": [
+            1250.277,
+            1249.813
+          ]
+        },
+        {
+          "marker": 3,
+          "photoPx": [
+            329.0,
+            1172.0
+          ],
+          "padMm": [
+            -0.0388,
+            -63.5924
+          ],
+          "flattenedPx": [
+            799.612,
+            1435.924
+          ]
+        },
+        {
+          "marker": 4,
+          "photoPx": [
+            172.25,
+            821.25
+          ],
+          "padMm": [
+            -44.9863,
+            -45.0314
+          ],
+          "flattenedPx": [
+            350.137,
+            1250.314
+          ]
+        },
+        {
+          "marker": 5,
+          "photoPx": [
+            311.0,
+            458.0
+          ],
+          "padMm": [
+            -63.6702,
+            -0.0184
+          ],
+          "flattenedPx": [
+            163.298,
+            800.184
+          ]
+        },
+        {
+          "marker": 6,
+          "photoPx": [
+            667.0,
+            303.0
+          ],
+          "padMm": [
+            -44.9574,
+            45.0121
+          ],
+          "flattenedPx": [
+            350.426,
+            349.879
+          ]
+        },
+        {
+          "marker": 7,
+          "photoPx": [
+            1024.0,
+            448.5
+          ],
+          "padMm": [
+            0.0184,
+            63.6525
+          ],
+          "flattenedPx": [
+            800.184,
+            163.475
+          ]
+        },
+        {
+          "marker": 8,
+          "photoPx": [
+            1171.0,
+            802.5
+          ],
+          "padMm": [
+            44.9143,
+            45.0225
+          ],
+          "flattenedPx": [
+            1249.143,
+            349.775
+          ]
+        }
+      ]
+    },
+    {
+      "photo": "ring_paint_001.jpg",
+      "design": "ring-4x4",
+      "width": 1280,
+      "height": 1707,
+      "homography": [
+        114.911913,
+        156.8071,
+        -128.784627,
+        116.78877,
+        -153.232387,
+        9.88599736,
+        -0.0230277474,
+        0.0563282731,
+        1.0
+      ],
+      "points": [
+        {
+          "marker": 1,
+          "photoPx": [
+            1002.0,
+            1129.25
+          ],
+          "padMm": [
+            63.6791,
+            -0.0586
+          ],
+          "flattenedPx": [
+            1436.791,
+            800.586
+          ]
+        },
+        {
+          "marker": 2,
+          "photoPx": [
+            642.25,
+            1279.0
+          ],
+          "padMm": [
+            44.985,
+            -44.9487
+          ],
+          "flattenedPx": [
+            1249.85,
+            1249.487
+          ]
+        },
+        {
+          "marker": 4,
+          "photoPx": [
+            139.25,
+            764.75
+          ],
+          "padMm": [
+            -45.0095,
+            -45.0344
+          ],
+          "flattenedPx": [
+            349.905,
+            1250.344
+          ]
+        },
+        {
+          "marker": 5,
+          "photoPx": [
+            297.75,
+            412.5
+          ],
+          "padMm": [
+            -63.6361,
+            0.024
+          ],
+          "flattenedPx": [
+            163.639,
+            799.76
+          ]
+        },
+        {
+          "marker": 6,
+          "photoPx": [
+            653.75,
+            274.75
+          ],
+          "padMm": [
+            -44.9766,
+            44.9927
+          ],
+          "flattenedPx": [
+            350.234,
+            350.073
+          ]
+        },
+        {
+          "marker": 7,
+          "photoPx": [
+            1002.0,
+            422.5
+          ],
+          "padMm": [
+            -0.0189,
+            63.6431
+          ],
+          "flattenedPx": [
+            799.811,
+            163.569
+          ]
+        },
+        {
+          "marker": 8,
+          "photoPx": [
+            1147.5,
+            772.5
+          ],
+          "padMm": [
+            44.9769,
+            45.022
+          ],
+          "flattenedPx": [
+            1249.769,
+            349.78
+          ]
+        }
+      ]
+    }
+  ]
+}

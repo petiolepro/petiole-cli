@@ -8,6 +8,8 @@ Usage:
   petiole measure     measure the photos of this folder, or of the one given
   petiole check       check that the photos of this folder, or the one given, are
                       ready for a workflow, before they are measured
+  petiole correct     write the photos of this folder, or the one given, with their
+                      colours corrected by the pad's, for looking at and other tools
   petiole cancel      stop this folder's batches on the platform; the photos not
                       yet run are not run, at no cost
   petiole status      say which key is kept, what it may use, and where

@@ -210,6 +210,23 @@ func (c *checking) takeSample(check *folder.Check) {
 	check.Photos = picked
 }
 
+func (c *checking) line(objects []folder.Object) (string, bool) {
+	r := c.judge(objects)
+	return c.words(r), r.ready
+}
+
+func (c *checking) finish(s *session, why []folder.Left) (folder.Summary, error) {
+	return folder.WriteCheckTable(s.check, s.record, why, c.columns(s), c.cells(s))
+}
+
+func (c *checking) commandWords() runWords {
+	return runWords{"petiole check", "checked", "not checked"}
+}
+
+func (c *checking) title(s *session) string {
+	return folder.Name(s.workflow.ID) + " for " + c.slug
+}
+
 // readiness is what a photo's check said of one workflow: whether it said
 // anything, ready or not, the reasons to retake it and the warnings.
 type readiness struct {
@@ -622,5 +639,10 @@ func (s *session) keepChecked(ctx context.Context, name string, workflows []api.
 	return true
 }
 
-// checkKeyWords say what to do about a key that may not use the check.
-var checkKeyWords = "A key made before the check opened to every organisation does not name it: make one that may at " + KeysPage + "."
+// checkKeyWords say what to do about a key that may not use the check, and
+// openKeyWords about one that may not use a workflow every organisation
+// may.
+var (
+	checkKeyWords = "A key made before the check opened to every organisation does not name it: make one that may at " + KeysPage + "."
+	openKeyWords  = "A key made before it opened to every organisation does not name it: make one that may at " + KeysPage + "."
+)

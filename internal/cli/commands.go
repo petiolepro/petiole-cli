@@ -188,6 +188,25 @@ func Commands() []Command {
 			},
 		},
 		{
+			Name:    "correct",
+			Args:    "[folder or photo]",
+			MaxArgs: 1,
+			Summary: "write the photos of this folder, or the one given, with their\ncolours corrected by the pad's, for looking at and other tools",
+			Exits: []ExitCode{
+				{ExitOK, "every photo measured is written, its colours corrected"},
+				{ExitFailed, "a person should look: a photo to retake, one whose pad's white could not be used, or one in a colour space other than sRGB, which is not written; or it could not run, and said why"},
+				{ExitAgain, "not finished, and running it again goes on from here: stopped, the day's limit reached, photos still running or a result not read"},
+			},
+			complete: completePaths,
+			define: func(set *flag.FlagSet) runner {
+				var o correctOptions
+				set.BoolVar(&o.flatten, "flatten", false, "also write the pad's plane seen from straight above, 10 pixels to the millimetre, 80 mm each way from its centre, to Petiole/flattened")
+				set.BoolVar(&o.png, "png", false, "write PNG, and not JPEG at quality 95")
+				set.BoolVar(&o.plain, "plain", false, "a line a photo, even in a terminal")
+				return func(ctx context.Context, env Env, args []string) int { return runCorrect(ctx, env, o, args) }
+			},
+		},
+		{
 			Name:    "cancel",
 			Args:    "[folder or batch]",
 			MaxArgs: 1,

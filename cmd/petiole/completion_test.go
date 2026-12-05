@@ -193,7 +193,7 @@ comp petiole pads ring-
 	out := shell(t, dir, script, ".sh", bash, "--norc", "--noprofile")
 	check(t, "bash", out, completions(out, strings.TrimSpace), map[string]string{
 		"petiole me":                      "measure",
-		"petiole ":                        "cancel,check,completion,doctor,help,login,logout,measure,open,pads,status,usage,version,workflows",
+		"petiole ":                        "cancel,check,completion,correct,doctor,help,login,logout,measure,open,pads,status,usage,version,workflows",
 		"petiole --workflow ":             "calibration,leaf_area",
 		"petiole measure --wo":            "--workflow",
 		"petiole measure --workflow ":     "calibration,leaf_area",

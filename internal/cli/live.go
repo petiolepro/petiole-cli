@@ -28,8 +28,8 @@ const frameEvery = 150 * time.Millisecond
 // plain lines once the terminal is given back.
 func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	title := folder.Name(s.workflow.ID)
-	if s.checking != nil {
-		title += " for " + s.checking.slug
+	if s.mode != nil {
+		title = s.mode.title(s)
 	}
 	model := tui.NewModel(title, s.check.Root, s.checkSummary(), s.rels())
 	model.Color = env.Getenv(EnvNoColor) == ""
@@ -63,7 +63,7 @@ func live(ctx context.Context, env Env, s *session, interactive bool) int {
 	s.options.Cancel = cancelRun
 	cancelAsked, cancelling := false, false
 	results := make(chan run.Result, 1)
-	t := newTally(s.registry, s.checking)
+	t := newTally(s.registry, s.mode)
 	var result run.Result
 	var summary folder.Summary
 	var finishErr error
@@ -215,8 +215,8 @@ func show(model *tui.Model, t *tally, event run.Event) {
 		}
 	case run.Measured:
 		detail := strings.TrimLeft(strings.TrimPrefix(words, "measured"), ":;, ")
-		if t.checking != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
-			if t.checking.judge(*event.Entry.Objects).ready {
+		if t.mode != nil && event.Reason == "" && event.Entry.Objects != nil && len(*event.Entry.Objects) > 0 {
+			if _, ok := t.mode.line(*event.Entry.Objects); ok {
 				model.Set(rel, tui.Measured, words)
 			} else {
 				model.Set(rel, tui.NotMeasured, words)
@@ -335,8 +335,8 @@ func (s *session) doneWords(result run.Result, summary folder.Summary, err error
 		return "petiole: " + err.Error()
 	}
 	table := tableWords(summary, s.registry)
-	if s.checking != nil {
-		table = s.checking.doneWords(s, summary)
+	if s.mode != nil {
+		table = s.mode.doneWords(s, summary)
 	}
 	if rel, err := filepath.Rel(s.check.Root, summary.Path); err == nil {
 		table = strings.Replace(table, summary.Path, rel, 1)

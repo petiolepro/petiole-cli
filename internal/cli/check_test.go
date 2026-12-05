@@ -214,7 +214,7 @@ func TestCheckWithAKeyThatMayNotUseIt(t *testing.T) {
 	b.api.do(func(f *fakeAPI) { f.photoCheck = false })
 
 	b.measureCode = b.command(context.Background(), "check")
-	b.expect(ExitFailed, "petiole check: this key may not use photo_check, the platform's check of photos. A key made before the check opened to every organisation does not name it: make one that may at "+KeysPage+".\n")
+	b.expect(ExitFailed, "petiole check: this key may not use photo_check. A key made before it opened to every organisation does not name it: make one that may at "+KeysPage+".\n")
 	b.measureCode = b.measure(context.Background(), "--checked")
 	b.expect(ExitFailed, "petiole measure: --checked reads what petiole check found, and this key may not use photo_check.")
 	if made := b.api.madeOf(folder.LeafArea); len(made) != 0 {
