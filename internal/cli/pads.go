@@ -88,14 +88,22 @@ func listPads(ctx context.Context, env Env, asJSON bool, ids []string) int {
 }
 
 // takenBy are the ids of the key's workflows that take the pad: those
-// that need a pad, when the pad gives what they need. The API says of a
-// workflow only that it needs a pad, which every pad's scale serves.
+// whose inputs name it among their pads, when it gives what they need. A
+// workflow whose inputs do not say its pads, as before the API's 0.12.0,
+// takes every pad that gives a scale when it needs a pad.
 func takenBy(pad api.Pad, workflows []api.Workflow) []string {
 	ids := []string{}
 	for _, workflow := range workflows {
-		if workflow.Inputs.RequiresCalibrationPad && slices.Contains(pad.Provides, api.PadScale) {
-			ids = append(ids, workflow.ID)
+		needs := workflow.Inputs.Pad
+		switch {
+		case needs != nil:
+			if !slices.Contains(needs.Designs, pad.ID) || slices.ContainsFunc(needs.Needs, func(need string) bool { return !slices.Contains(pad.Provides, need) }) {
+				continue
+			}
+		case !workflow.Inputs.RequiresCalibrationPad || !slices.Contains(pad.Provides, api.PadScale):
+			continue
 		}
+		ids = append(ids, workflow.ID)
 	}
 
 	return ids

@@ -212,7 +212,14 @@ func TestAWorkflowsInputsAreTheSpecs(t *testing.T) {
 	if got := s.Components.Schemas["Workflow"].Properties["inputs"].Ref; got != "#/components/schemas/WorkflowInputs" {
 		t.Fatalf("Workflow.inputs is %s", got)
 	}
-	fields(t, s, "WorkflowInputs", WorkflowInputs{})
+	// Every input the client reads is the spec's, and required but the
+	// pad, which a workflow that needs none leaves out.
+	known(t, s, "WorkflowInputs", WorkflowInputs{})
+	for _, field := range []string{"mimeTypes", "maxSizeBytes", "requiresCalibrationPad"} {
+		if !slices.Contains(s.Components.Schemas["WorkflowInputs"].Required, field) {
+			t.Errorf("WorkflowInputs.%s is not required", field)
+		}
+	}
 }
 
 func TestCreateAnalysisIsTheSpecsOperation(t *testing.T) {
@@ -468,5 +475,23 @@ func TestThePadsAreTheSpecs(t *testing.T) {
 	}
 	if got := s.Components.Schemas["PadCircle"].Properties["role"].Enum; !slices.Equal(got, []string{PadColourRole, PadNeutralRole}) {
 		t.Errorf("PadCircle.role takes %q", got)
+	}
+}
+
+// A workflow's pads are the spec's: inputs.pad, when it says them, with
+// the pads' ids and what they must give, in a pad's words.
+func TestAWorkflowsPadsAreTheSpecs(t *testing.T) {
+	s := readSpec(t)
+
+	known(t, s, "WorkflowInputs", WorkflowInputs{})
+	if got := s.Components.Schemas["WorkflowInputs"].Properties["pad"].Ref; got != "#/components/schemas/WorkflowPad" {
+		t.Errorf("WorkflowInputs.pad holds %s", got)
+	}
+	if slices.Contains(s.Components.Schemas["WorkflowInputs"].Required, "pad") {
+		t.Error("WorkflowInputs.pad is required, and the client reads it as missing")
+	}
+	fields(t, s, "WorkflowPad", WorkflowPad{})
+	if got := s.Components.Schemas["WorkflowPad"].Properties["needs"].Items.Enum; !slices.Equal(got, []string{PadScale, PadColour}) {
+		t.Errorf("WorkflowPad.needs takes %q", got)
 	}
 }

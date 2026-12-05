@@ -78,6 +78,17 @@ type WorkflowInputs struct {
 	MaxSizeBytes int64 `json:"maxSizeBytes"`
 	// RequiresCalibrationPad says whether a photo must show the pad.
 	RequiresCalibrationPad bool `json:"requiresCalibrationPad"`
+	// Pad is what the photo must show of the pad: the pads it takes and
+	// what they give its measurement; nil when it needs no pad, or the
+	// API does not say.
+	Pad *WorkflowPad `json:"pad,omitempty"`
+}
+
+// WorkflowPad is the pads a workflow takes, by their ids in GET /v1/pads,
+// and what they must give its measurement, as a pad's provides says it.
+type WorkflowPad struct {
+	Designs []string `json:"designs"`
+	Needs   []string `json:"needs"`
 }
 
 // workflowList is one page of GET /v1/workflows.

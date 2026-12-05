@@ -8,11 +8,24 @@ import (
 	"github.com/petiolepro/petiole-cli/internal/credentials"
 )
 
-// padWorkflows are a key's three workflows: two that need the pad, and one
-// that takes a photo with or without it.
+// everyPad is what production's leaf area and calibration take: every
+// pad, for its scale.
+const everyPad = `"pad":{"designs":["ring-orig","ring-orig-gd","ring-orig-ygdc","small-orig","micro-orig","ring-4x4","ring-4x4-olbm","ring-4x4-kpnw"],"needs":["scale"]}`
+
+// padWorkflows are a key's four workflows, as production's API gives
+// them: two that take every pad, one that takes a photo with or without
+// one, and the greenness, which takes the four pads with colour.
 const padWorkflows = `{"object":"list","data":[` +
-	`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["calibration_pad"],"algorithmVersion":"1.1.0"},` +
+	`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true,` + everyPad + `},"objectTypes":["calibration_pad"],"algorithmVersion":"1.1.0"},` +
 	`{"id":"image_quality_v1","object":"workflow","name":"Image quality","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":false},"objectTypes":["photo"],"algorithmVersion":"1.1.0"},` +
+	`{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true,` + everyPad + `},"objectTypes":["leaf"],"algorithmVersion":"1.1.0"},` +
+	`{"id":"leaf_greenness_v1","object":"workflow","name":"Leaf greenness","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true,` +
+	`"pad":{"designs":["ring-orig-gd","ring-orig-ygdc","ring-4x4-olbm","ring-4x4-kpnw"],"needs":["scale","color"]}},"objectTypes":["leaf","color_reference"],"algorithmVersion":"1.0.0"}],"hasMore":false}`
+
+// oldWorkflows are two that need a pad and say no more of it, as before
+// the API's 0.12.0.
+const oldWorkflows = `{"object":"list","data":[` +
+	`{"id":"calibration_v1","object":"workflow","name":"Calibration","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["calibration_pad"],"algorithmVersion":"1.1.0"},` +
 	`{"id":"leaf_area_v1","object":"workflow","name":"Leaf area","description":"d","inputs":{"mimeTypes":["image/jpeg"],"maxSizeBytes":1048576,"requiresCalibrationPad":true},"objectTypes":["leaf"],"algorithmVersion":"1.1.0"}],"hasMore":false}`
 
 func padsFixture(t *testing.T) *fixture {
@@ -43,8 +56,15 @@ func TestPadsNamesEachPadAndTheWorkflowsThatTakeIt(t *testing.T) {
 		}
 		at += next + len(head)
 	}
-	if n := strings.Count(out, "  Taken by     calibration, leaf_area\n"); n != 8 {
-		t.Errorf("%d pads are taken by calibration and leaf_area:\n%s", n, out)
+	// The greenness takes the pads its inputs name, each giving colour.
+	if n := strings.Count(out, "  Taken by     calibration, leaf_area\n"); n != 4 {
+		t.Errorf("%d pads are taken by calibration and leaf_area alone:\n%s", n, out)
+	}
+	if n := strings.Count(out, "  Taken by     calibration, leaf_area, leaf_greenness\n"); n != 4 {
+		t.Errorf("%d pads are taken by the greenness too:\n%s", n, out)
+	}
+	if !strings.Contains(out, "ring-orig-gd  Leaf pad, two greens\n  Markers      original ArUco\n  Colours      2: green, dark green\n  Taken by     calibration, leaf_area, leaf_greenness\n") {
+		t.Errorf("the two greens' pad is not taken by the greenness:\n%s", out)
 	}
 	for _, want := range []string{
 		"  Markers      original ArUco\n", "  Markers      ArUco 4×4\n", "  Colours      none\n", "  Colours      2: green, dark green\n",
@@ -70,7 +90,7 @@ func TestPadsNamesEachPadAndTheWorkflowsThatTakeIt(t *testing.T) {
 		t.Fatalf("pads --json: %v\n%s", err, f.stdout.String())
 	}
 	last := got.Pads[7]
-	if last.ID != "ring-4x4-kpnw" || strings.Join(last.Workflows, ",") != "calibration_v1,leaf_area_v1" || last.StoreURL != "https://petiole.pro/store/" || last.Print != nil {
+	if last.ID != "ring-4x4-kpnw" || strings.Join(last.Workflows, ",") != "calibration_v1,leaf_area_v1,leaf_greenness_v1" || last.StoreURL != "https://petiole.pro/store/" || last.Print != nil {
 		t.Errorf("pads --json's last pad: %+v", last)
 	}
 	for _, list := range []string{`"circles": null`, `"markers": null`, `"provides": null`, `"workflows": null`} {
@@ -95,7 +115,7 @@ func TestOnePadIsSaidWithItsCirclesAndHowToCheckItsPrint(t *testing.T) {
   Colours      2: green, dark green
                C2  green, DGCI 0.2613
                C3  dark green, DGCI 0.6187
-  Taken by     calibration, leaf_area
+  Taken by     calibration, leaf_area, leaf_greenness
   Print        A4: https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf
                US Letter: https://petiole.pro/assets/pdf/petiole-pro-calibration-pad-leaf-area-greenness-us-letter.pdf
 
@@ -161,7 +181,17 @@ func TestThePadsSeenAreKeptBesideTheWorkflows(t *testing.T) {
 		t.Errorf("completion --pads:\n%s", got)
 	}
 	f.run("completion", "--workflows")
-	if got := f.stdout.String(); got != "calibration\nimage_quality\nleaf_area\n" {
+	if got := f.stdout.String(); got != "calibration\nimage_quality\nleaf_area\nleaf_greenness\n" {
 		t.Errorf("completion --workflows after pads:\n%s", got)
+	}
+}
+
+// An API that does not say a workflow's pads, as before its 0.12.0: a
+// workflow that needs a pad takes every pad that gives a scale.
+func TestPadsOfAnAPIThatDoesNotSayAWorkflowsPads(t *testing.T) {
+	f := workflowsFixture(t, oldWorkflows)
+	f.run("pads")
+	if n := strings.Count(f.stdout.String(), "  Taken by     calibration, leaf_area\n"); n != 8 {
+		t.Errorf("%d pads taken by both:\n%s", n, f.stdout.String())
 	}
 }

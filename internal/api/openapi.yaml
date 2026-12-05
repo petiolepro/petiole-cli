@@ -5,7 +5,7 @@ info:
   description: |
     Runs an image through a workflow, a measurement such as leaf area, and returns the objects it measured, with their units and outlines.
 
-    An analysis is asynchronous. Send the image, through an upload or in the request, with `POST /v1/analyses`; follow it with `GET /v1/analyses/{id}`, or receive its webhook; then read `GET /v1/analyses/{id}/result`. A photo the workflow cannot measure, such as one without the calibration pad, ends `cancelled` with a `code` that says why: a result to handle, not an error.
+    An analysis is asynchronous. Send the image, through an upload or in the request, with `POST /v1/analyses`; follow it with `GET /v1/analyses/{id}`; then read `GET /v1/analyses/{id}/result`. A photo the workflow cannot measure, such as one without the calibration pad, ends `cancelled` with a `code` that says why: a result to handle, not an error.
 
     Conventions:
 
@@ -119,8 +119,7 @@ paths:
         the request, for small images.
 
         The analysis is asynchronous: the response says it was accepted, and
-        `links` where to follow it. Its events go to `webhookUrl`, or to the
-        organisation's webhook endpoint.
+        `links` where to follow it.
 
         The image's type is told by its first bytes, and must be one the
         workflow takes, no larger than its limit (`GET /v1/workflows`). An image
@@ -221,8 +220,10 @@ paths:
         in: query
         required: false
         schema:
+          examples:
+          - leaf_area
           type: string
-        description: Only this workflow's analyses.
+        description: Only this workflow's analyses, by its slug or its id.
       - name: status
         in: query
         required: false
@@ -1049,8 +1050,9 @@ paths:
       - Workflows
       summary: List workflows
       description: |-
-        The workflows the API key may use: what each takes, the object types
-        its results hold, and the version of its measurement. In order of id.
+        The workflows the API key may use: what each takes, what its photo
+        must show of the calibration pad, the object types its results hold, and
+        the version of its measurement. In order of id.
       operationId: listWorkflows
       security:
       - apiKey: []
@@ -2164,6 +2166,7 @@ paths:
                   since: '2026-12-01T09:30:00Z'
                   until: '2026-12-08T09:30:00Z'
                   hidden: false
+                  muted: false
                 hasMore: false
           headers:
             request-id:
@@ -2239,6 +2242,7 @@ paths:
                 since: '2026-12-01T09:30:00Z'
                 until: '2026-12-08T09:30:00Z'
                 hidden: true
+                muted: false
           headers:
             request-id:
               $ref: '#/components/headers/RequestId'
@@ -2312,6 +2316,7 @@ paths:
                 since: '2026-12-01T09:30:00Z'
                 until: '2026-12-08T09:30:00Z'
                 hidden: false
+                muted: false
           headers:
             request-id:
               $ref: '#/components/headers/RequestId'
@@ -2321,6 +2326,231 @@ paths:
               $ref: '#/components/headers/RateLimitRemaining'
             RateLimit-Reset:
               $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/me/notifications:
+    get:
+      tags:
+      - Platform app
+      summary: How warnings reach you
+      description: |-
+        How the organisation's warnings reach the signed-in user: for each
+        kind of warning at its stage, whether in the app's bar and by email.
+        What they have not changed is their role's default: an owner gets every
+        warning in the app and the critical ones by email, a member every one in
+        the app and none by email.
+      operationId: getNotificationSettings
+      security:
+      - user: []
+      parameters:
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      responses:
+        '200':
+          description: Each kind of warning, in the app and by email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+              example:
+                object: notification_settings
+                email: ana@petioleapp.com
+                rows:
+                - id: key_week
+                  label: A key expires within 7 days
+                  app: true
+                  email: false
+                - id: key_critical
+                  label: A key expires within a day, or has expired
+                  app: true
+                  email: true
+                - id: limit_near
+                  label: Today's analyses reach 80 % of the limit
+                  app: true
+                  email: false
+                - id: limit_reached
+                  label: Today's analyses reach the limit
+                  app: true
+                  email: true
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      tags:
+      - Platform app
+      summary: Change how warnings reach you
+      description: |-
+        Sets the boxes given, each a kind of warning and a channel, for the
+        signed-in user alone; every other box stays as it is. Setting a box to
+        what it is changes nothing. The Notifications page lists every warning
+        whatever the app's boxes say.
+      operationId: changeNotificationSettings
+      security:
+      - user: []
+      parameters:
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationChange'
+      responses:
+        '200':
+          description: How warnings reach you now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSettings'
+              example:
+                object: notification_settings
+                email: ana@petioleapp.com
+                rows:
+                - id: key_week
+                  label: A key expires within 7 days
+                  app: true
+                  email: false
+                - id: key_critical
+                  label: A key expires within a day, or has expired
+                  app: true
+                  email: true
+                - id: limit_near
+                  label: Today's analyses reach 80 % of the limit
+                  app: true
+                  email: false
+                - id: limit_reached
+                  label: Today's analyses reach the limit
+                  app: true
+                  email: true
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/notifications/test:
+    post:
+      tags:
+      - Platform app
+      summary: Send yourself a test
+      description: |-
+        Sends the signed-in user a test on the channel, by email to the
+        address they sign in with, in the warnings' email's look. One a minute;
+        `429 rate_limited` with `Retry-After` sooner. `503 service_unavailable`
+        where the environment sends no email. With an `Idempotency-Key`, a
+        request retried within a day is one email.
+      operationId: sendNotificationTest
+      security:
+      - user: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: 'Makes the request safe to retry: for 24 hours the same key returns what the first
+          request made, and with a different request is refused with `idempotency_key_mismatch`. A UUID
+          per request does.'
+      - name: Petiole-Organisation
+        in: header
+        required: false
+        schema:
+          examples:
+          - org_01JQ8ZC5T4V7B9K2MNPQRSTWXZ
+          type: string
+        description: With a user's session, which of their organisations the request acts for; by default
+          their one organisation that is not Personal, else their Personal one. A key acts for its own
+          and ignores it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationTest'
+      responses:
+        '200':
+          description: Where the test went.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationTestSent'
+              example:
+                object: notification_test
+                channel: email
+                to: ana@petioleapp.com
+          headers:
+            request-id:
+              $ref: '#/components/headers/RequestId'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2530,8 +2760,8 @@ components:
       - links
       title: AnalysisCreated
       description: |-
-        An analysis that has been accepted. Follow it with `links.self`, or
-        wait for its webhook, then read `links.result`.
+        An analysis that has been accepted. Follow it with `links.self`, then
+        read `links.result`.
     AnalysisDetail:
       properties:
         id:
@@ -3337,9 +3567,10 @@ components:
           pattern: ^upl_[0-7][0-9A-HJKMNP-TV-Z]{25}$
           type: string
         workflow:
-          description: 'The workflow to run the image through: one of `GET /v1/workflows`.'
+          description: The workflow to run the image through, by its `slug` in `GET /v1/workflows`, `leaf_area`,
+            which runs the version live now. Its `id`, `leaf_area_v1`, is taken too.
           examples:
-          - leaf_area_v1
+          - leaf_area
           maxLength: 64
           minLength: 1
           type: string
@@ -3377,9 +3608,10 @@ components:
           format: binary
           type: string
         workflow:
-          description: 'The workflow to run the image through: one of `GET /v1/workflows`.'
+          description: The workflow to run the image through, by its `slug` in `GET /v1/workflows`, `leaf_area`,
+            which runs the version live now. Its `id`, `leaf_area_v1`, is taken too.
           examples:
-          - leaf_area_v1
+          - leaf_area
           maxLength: 64
           minLength: 1
           type: string
@@ -3421,7 +3653,8 @@ components:
             type: array
             maxItems: 100
           - type: 'null'
-          description: The workflows it may use, among the organisation's; default all of them.
+          description: The workflows it may use, by slug or id, among the organisation's; default all
+            of them.
         expiresAt:
           anyOf:
           - type: string
@@ -3441,9 +3674,10 @@ components:
           type: string
           maxLength: 64
           minLength: 1
-          description: 'The workflow to run the image through: one of `GET /v1/workflows`.'
+          description: The workflow to run the image through, by its `slug` in `GET /v1/workflows`, `leaf_area`,
+            which runs the version live now. Its `id`, `leaf_area_v1`, is taken too.
           examples:
-          - leaf_area_v1
+          - leaf_area
         items:
           items:
             $ref: '#/components/schemas/CreateBatchItem'
@@ -3495,6 +3729,8 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           description: The photo's size in bytes, which the PUT sends exactly.
+          examples:
+          - 2400000
         metadata:
           anyOf:
           - additionalProperties: {}
@@ -3602,6 +3838,8 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           description: The image's size in bytes, which the PUT sends exactly.
+          examples:
+          - 2400000
       additionalProperties: false
       type: object
       required:
@@ -4324,6 +4562,131 @@ components:
       - secret
       title: NewWebhookSecret
       description: The webhook with a new signing secret, shown in this response only.
+    NotificationBox:
+      properties:
+        row:
+          type: string
+          enum:
+          - key_week
+          - key_critical
+          - limit_near
+          - limit_reached
+        channel:
+          type: string
+          enum:
+          - app
+          - email
+        'on':
+          type: boolean
+      additionalProperties: false
+      type: object
+      required:
+      - row
+      - channel
+      - 'on'
+      title: NotificationBox
+    NotificationChange:
+      properties:
+        boxes:
+          items:
+            $ref: '#/components/schemas/NotificationBox'
+          type: array
+          maxItems: 8
+          minItems: 1
+      additionalProperties: false
+      type: object
+      required:
+      - boxes
+      title: NotificationChange
+      description: Boxes to set, each a row and a channel; the rest stay as they are.
+    NotificationRow:
+      properties:
+        id:
+          type: string
+          enum:
+          - key_week
+          - key_critical
+          - limit_near
+          - limit_reached
+          description: '`key_week`, a key expires within 7 days; `key_critical`, within a day, or it has
+            expired; `limit_near`, 80 % of today''s analyses; `limit_reached`, the limit.'
+          examples:
+          - key_week
+        label:
+          type: string
+          description: The row's words.
+          examples:
+          - A key expires within 7 days
+        app:
+          type: boolean
+          description: In the app's bar. The Notifications page lists every warning whatever this is.
+        email:
+          type: boolean
+          description: By email, to the address the person signs in with.
+      type: object
+      required:
+      - id
+      - label
+      - app
+      - email
+      title: NotificationRow
+      description: |-
+        A kind of warning at its stage, and whether it reaches the person in
+        each channel: their own choice, or their role's default.
+    NotificationSettings:
+      properties:
+        object:
+          type: string
+          const: notification_settings
+          default: notification_settings
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: 'Where email goes: the address the person signs in with.'
+        rows:
+          items:
+            $ref: '#/components/schemas/NotificationRow'
+          type: array
+      type: object
+      required:
+      - object
+      - email
+      - rows
+      title: NotificationSettings
+      description: How warnings of the organisation reach the signed-in user.
+    NotificationTest:
+      properties:
+        channel:
+          type: string
+          const: email
+          description: 'Where to send a test: `email`, to the signed-in user.'
+      additionalProperties: false
+      type: object
+      required:
+      - channel
+      title: NotificationTest
+    NotificationTestSent:
+      properties:
+        object:
+          type: string
+          const: notification_test
+          default: notification_test
+        channel:
+          type: string
+          const: email
+        to:
+          type: string
+          description: Where it went.
+          examples:
+          - ana@petioleapp.com
+      type: object
+      required:
+      - object
+      - channel
+      - to
+      title: NotificationTestSent
+      description: A test that was sent.
     ObjectType:
       properties:
         label:
@@ -4840,7 +5203,7 @@ components:
           minimum: 1.0
           description: The registry's version.
           examples:
-          - 1
+          - 2
         pads:
           items:
             $ref: '#/components/schemas/Pad'
@@ -4922,6 +5285,7 @@ components:
               minMarkers: 6
               name: Leaf pad, two greens
               print:
+                scaleBarMm: 100
                 sheets:
                 - paper: A4
                   url: https://petiole.pro/assets/pdf/petiole-pro-no-greenness-calibration-pad-for-leaf-area-greenness.pdf
@@ -5062,7 +5426,7 @@ components:
         type:
           description: 'A URI naming the problem: the documentation of its code.'
           examples:
-          - https://docs.petiole.pro/errors/not_found
+          - https://platform.petiole.pro/docs/errors/not_found
           format: uri
           type: string
         title:
@@ -5191,9 +5555,20 @@ components:
           items: {}
           type: array
           description: The values a string may take.
+        valueWords:
+          additionalProperties:
+            $ref: '#/components/schemas/ValueWords'
+          type: object
+          description: 'Each allowed value in a person''s words, by value: a `reasons` or `warnings` property
+            has them for every value, and a value says the same wherever the registry has it. A client
+            prints these and keeps no words of its own; a value without words is shown as it is.'
+          examples:
+          - blurred:
+              hint: Hold still and tap the leaf to focus.
+              label: The photo is blurred
         valueShape:
           type: string
-          description: The shape of a geometry value or a list of numbers.
+          description: The shape of a geometry value, or of a list's items.
         allowedMimeTypes:
           items:
             type: string
@@ -5486,6 +5861,26 @@ components:
       - count
       title: UsagePredictions
       description: The predictions of one model made on one day.
+    ValueWords:
+      properties:
+        label:
+          type: string
+          description: 'What it is, or what is wrong: a sentence without its full stop.'
+          examples:
+          - The photo is blurred
+        hint:
+          type: string
+          description: What the person can do about it, one or two sentences with their full stops; for
+            a verdict that asks nothing, what it means. Every reason and warning has one.
+          examples:
+          - Hold still and tap the leaf to focus.
+      type: object
+      required:
+      - label
+      title: ValueWords
+      description: |-
+        An allowed value in a person's words: every reason to retake a photo
+        and every warning has both, and a verdict its label.
     WarningAction:
       properties:
         label:
@@ -5571,6 +5966,12 @@ components:
             still listed.
           examples:
           - false
+        muted:
+          type: boolean
+          description: 'Whether the signed-in user turned this kind of warning off in the app, in their
+            notification settings: it is not in their bar, and is still listed.'
+          examples:
+          - false
       type: object
       required:
       - id
@@ -5584,6 +5985,7 @@ components:
       - since
       - until
       - hidden
+      - muted
       title: WarningInfo
       description: |-
         Something in the organisation that will stop working, or has stopped,
@@ -5662,13 +6064,21 @@ components:
       properties:
         id:
           type: string
-          description: The workflow's id, which names its version.
+          description: The workflow's id, which names its version. A result names the workflow that ran
+            by its id.
           examples:
           - leaf_area_v1
         object:
           type: string
           const: workflow
           default: workflow
+        slug:
+          type: string
+          description: 'What a request calls the workflow by: its id without the version. It runs the
+            version live now, which a result''s `algorithmVersion` names; an older version''s id runs
+            it too.'
+          examples:
+          - leaf_area
         name:
           type: string
           description: The workflow's name.
@@ -5720,6 +6130,7 @@ components:
       required:
       - id
       - object
+      - slug
       - name
       - description
       - tags
@@ -5749,6 +6160,9 @@ components:
         requiresCalibrationPad:
           type: boolean
           description: Whether the photo must show the calibration pad.
+        pad:
+          $ref: '#/components/schemas/WorkflowPad'
+          description: What the photo must show of the pad; left out when it needs no pad.
       type: object
       required:
       - mimeTypes
@@ -5776,6 +6190,44 @@ components:
       - hasMore
       title: WorkflowList
       description: The workflows the API key may use.
+    WorkflowPad:
+      properties:
+        designs:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          description: 'The pads it takes, by their ids in `GET /v1/pads`, legacy ones included. A family''s
+            pads with colours are listed beside it: a photo''s pad is named by its family when its circles
+            cannot be read.'
+          examples:
+          - - ring-orig
+            - ring-orig-gd
+            - ring-4x4
+            - ring-4x4-olbm
+            - ring-4x4-kpnw
+            - small-orig
+        needs:
+          items:
+            type: string
+            enum:
+            - scale
+            - color
+          type: array
+          minItems: 1
+          description: 'What the pad gives its measurement, as a pad''s `provides` in `GET /v1/pads` says:
+            `scale`, centimetres from its markers; `color`, the white and the circles its colours are
+            corrected by.'
+          examples:
+          - - scale
+      type: object
+      required:
+      - designs
+      - needs
+      title: WorkflowPad
+      description: |-
+        What a workflow's photo must show of the calibration pad: the pads it
+        takes and what they give its measurement.
   securitySchemes:
     apiKey:
       type: http
